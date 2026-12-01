@@ -77,26 +77,95 @@ let
     '';
   };
 
-  # Git 管理下の全 linked worktree を対象にする対話式 cleanup。
+  # Git 管理下の全 linked worktree を対象にする cleanup。
   # gwq list は basedir 直下の命名規則に依存するため、git worktree list を正として
   # git worktree add で作られた nested worktree も拾う。通常は upstream が消えた
   # ([gone]) ブランチだけを候補にし、--all で upstream 無し/ detached も確認できる。
+  # 候補は fzf の 1 画面に [ ] / [x] で並べ、選び終えたら 1 回だけ確かめて消す。
+  # fzf の --multi の印は選んだ行にしか出ないので、選択は一時ファイルに持ち、
+  # 選ぶたびに一覧を描き直す(--id-nth と --track でカーソル位置を保つ)。
+  # 描き直しなどは fzf から自分自身を __render などの隠しサブコマンドで呼ぶ。
   gitWorktreeCleanup = pkgs.writeShellApplication {
     name = "git-worktree-cleanup";
-    runtimeInputs = with pkgs; [ coreutils findutils gawk git ];
+    runtimeInputs = with pkgs; [ coreutils findutils gawk gnugrep git fzf ];
     text = ''
-      set -u
+      # --- fzf から呼ぶ隠しサブコマンド(GWC_WORK の items.tsv / selected を読み書きする) ---
+      # items.tsv: id, 表示パス, branch, remote, merged, dirty, 最終コミット日, worktree, repository, 最終コミット, 変更件数
+      render() {
+        awk -F'\t' '
+          FILENAME == ARGV[1] { sel[$1] = 1; next }
+          {
+            mark = ($1 in sel) ? "[x]" : "[ ]"
+            st = ($6 == "true") ? "\033[31mDIRTY\033[0m" : "clean"
+            merged = ($5 == "yes") ? "merged" : ($5 == "no") ? "unmerged" : "-"
+            printf "%s\t%s  %s  %s  %-11s  %-8s  %s\n", $1, mark, st, $7, $4, merged, $2
+          }
+        ' "$GWC_WORK/selected" "$GWC_WORK/items.tsv"
+      }
+
+      case "''${1:-}" in
+        __render)
+          render
+          exit 0
+          ;;
+        __toggle)
+          if grep -qxF -- "$2" "$GWC_WORK/selected"; then
+            grep -vxF -- "$2" "$GWC_WORK/selected" >"$GWC_WORK/selected.tmp" || true
+            mv "$GWC_WORK/selected.tmp" "$GWC_WORK/selected"
+          else
+            echo "$2" >>"$GWC_WORK/selected"
+          fi
+          exit 0
+          ;;
+        __select)
+          # $2: fzf の {*f}(いま表示中の行)。その全部を選ぶ
+          cut -f1 "$2" >>"$GWC_WORK/selected"
+          sort -u -o "$GWC_WORK/selected" "$GWC_WORK/selected"
+          exit 0
+          ;;
+        __deselect)
+          # $2: fzf の {*f}。その全部を外す
+          cut -f1 "$2" >"$GWC_WORK/visible"
+          grep -vxF -f "$GWC_WORK/visible" "$GWC_WORK/selected" >"$GWC_WORK/selected.tmp" || true
+          mv "$GWC_WORK/selected.tmp" "$GWC_WORK/selected"
+          exit 0
+          ;;
+        __preview)
+          IFS=$'\t' read -r _ rel branch remote merged dirty _ wt_path repo last_commit changes \
+            < <(awk -F'\t' -v id="$2" '$1 == id' "$GWC_WORK/items.tsv")
+          echo "worktree   : $rel"
+          echo "repository : $repo"
+          echo "branch     : $branch"
+          echo "remote     : $remote"
+          echo "merged     : $merged (origin/main)"
+          echo "last commit: $last_commit"
+          if [ "$dirty" = true ]; then
+            echo "status     : DIRTY($changes 件。消すと未コミットの変更も消える)"
+            echo
+            git -C "$wt_path" status --short --untracked-files=all | head -n 40 || true
+          else
+            echo "status     : clean"
+          fi
+          exit 0
+          ;;
+      esac
 
       base="''${GIT_WORKTREE_CLEANUP_ROOT:-$HOME/src}"
       include_all=false
       dry_run=false
       fetch_prune=false
       older_than=""
-      exec 3<&0
 
       usage() {
         cat <<'EOF'
       Usage: git-worktree-cleanup [options]
+
+      候補の worktree を 1 画面に [ ] / [x] で並べ、選んだものをまとめて消す。
+        Tab / Space  選ぶ・外す
+        Ctrl-A       表示中を全部選ぶ
+        Ctrl-D       表示中を全部外す
+        Enter        決める(消す前にもう一度確かめる)
+        Esc          やめる(何も消さない)
 
       Options:
         --all       upstream が gone でない linked worktree も候補に含める
@@ -127,7 +196,6 @@ let
       done
 
       cutoff_epoch=""
-      cutoff_label=""
       if [ -n "$older_than" ]; then
         case "$older_than" in
           *mo | *month | *months)
@@ -167,7 +235,7 @@ let
           echo "期間を解釈できません: $older_than" >&2
           exit 2
         }
-        cutoff_label=$(date -u -d "@$cutoff_epoch" '+%Y-%m-%d %H:%M UTC')
+        echo "最終コミットが $(date -u -d "@$cutoff_epoch" '+%Y-%m-%d %H:%M UTC') より前のものだけを候補にします。"
       fi
 
       if [ ! -d "$base" ]; then
@@ -205,11 +273,14 @@ let
         done
       fi
 
-      removed_worktrees=0
-      retained_branches=0
-      skipped=0
-      failures=0
+      GWC_WORK=$(mktemp -d)
+      export GWC_WORK
+      trap 'rm -rf "$GWC_WORK"' EXIT
+      : >"$GWC_WORK/items.tsv"
+      : >"$GWC_WORK/selected"
 
+      id=0
+      locked_paths=()
       for repo in "''${roots[@]}"; do
         # record: path / branch(@detached) / prunable / locked
         while IFS=$'\t' read -r wt_path branch prunable locked; do
@@ -221,7 +292,6 @@ let
             continue
           fi
 
-          upstream=""
           track=""
           merged="n/a"
           remote_state="detached"
@@ -229,11 +299,11 @@ let
             upstream=$(git -C "$repo" for-each-ref --format='%(upstream:short)' "refs/heads/$branch" 2>/dev/null || true)
             track=$(git -C "$repo" for-each-ref --format='%(upstream:track)' "refs/heads/$branch" 2>/dev/null || true)
             if [ "$track" = '[gone]' ]; then
-              remote_state="upstream gone"
+              remote_state="gone"
             elif [ -n "$upstream" ]; then
-              remote_state="$upstream"
+              remote_state="tracking"
             else
-              remote_state="no upstream"
+              remote_state="no-upstream"
             fi
 
             if git -C "$repo" rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then
@@ -254,104 +324,20 @@ let
             continue
           fi
 
-          status=$(git -C "$wt_path" status --short --untracked-files=all 2>/dev/null || true)
-          if [ -n "$status" ]; then
-            cleanliness="DIRTY"
-            dirty=true
-          else
-            cleanliness="clean"
-            dirty=false
+          if [ "$locked" = yes ]; then
+            locked_paths+=("$wt_path")
+            continue
           fi
 
+          changes=$(git -C "$wt_path" status --short --untracked-files=all 2>/dev/null | awk 'NF { n++ } END { print n + 0 }') || true
+          if [ "$changes" -gt 0 ]; then dirty=true; else dirty=false; fi
+          last_date=$(git -C "$wt_path" log -1 --format='%ad' --date=short 2>/dev/null || echo '----------')
           last_commit=$(git -C "$wt_path" log -1 --format='%h %ad %s' --date=short 2>/dev/null || echo 'HEAD unavailable')
-          echo
-          echo "============================================================"
-          echo "repository : $repo"
-          echo "worktree   : $wt_path"
-          echo "branch     : $branch"
-          echo "remote     : $remote_state"
-          echo "merged     : $merged (origin/main)"
-          if [ -n "$cutoff_epoch" ]; then
-            echo "cutoff     : $cutoff_label より前の最終コミット"
-          fi
-          echo "status     : $cleanliness"
-          echo "last commit: $last_commit"
-          if [ "$locked" = yes ]; then
-            echo "locked     : yes"
-          fi
-          if [ "$dirty" = true ]; then
-            echo "変更内容:"
-            printf '%s\n' "$status" | sed -n '1,40p'
-            status_lines=$(printf '%s\n' "$status" | awk 'NF { n++ } END { print n + 0 }')
-            if [ "$status_lines" -gt 40 ]; then
-              echo "... (残り $((status_lines - 40)) 件は省略)"
-            fi
-          fi
-
-          if [ "$dry_run" = true ]; then
-            echo "[dry-run] 削除候補"
-            continue
-          fi
-
-          if [ "$locked" = yes ]; then
-            echo "locked worktree のためスキップします。"
-            skipped=$((skipped + 1))
-            continue
-          fi
-
-          printf 'この worktree を削除しますか? [y/N] '
-          read -r answer <&3
-          case "$answer" in
-            y | Y | yes | YES) ;;
-            *)
-              echo "スキップしました。"
-              skipped=$((skipped + 1))
-              continue
-              ;;
-          esac
-
-          remove_args=()
-          if [ "$dirty" = true ]; then
-            echo "未コミット変更を破棄する削除になります。"
-            printf '変更を破棄して強制削除しますか? [y/N] '
-            read -r force_answer <&3
-            case "$force_answer" in
-              y | Y | yes | YES) remove_args=(-f) ;;
-              *)
-                echo "変更を保持するためスキップしました。"
-                skipped=$((skipped + 1))
-                continue
-                ;;
-            esac
-          fi
-
-          if [ "''${#remove_args[@]}" -gt 0 ]; then
-            remove_command=(git -C "$repo" worktree remove "''${remove_args[@]}" "$wt_path")
-          else
-            remove_command=(git -C "$repo" worktree remove "$wt_path")
-          fi
-          if ! "''${remove_command[@]}"; then
-            echo "!!! worktree 削除に失敗しました。"
-            failures=$((failures + 1))
-            continue
-          fi
-          removed_worktrees=$((removed_worktrees + 1))
-
-          if [ "$branch" != '@detached' ]; then
-            # local HEAD が origin/main より古くても、先に祖先性を確認できた場合は
-            # その確認済みブランチだけ -D で消す。未マージ/判定不能は -d にして保持する。
-            if [ "$merged" = yes ]; then
-              branch_delete=(-D)
-            else
-              branch_delete=(-d)
-            fi
-            if git -C "$repo" branch "''${branch_delete[@]}" "$branch"; then
-              echo "local branch も削除しました: $branch"
-            else
-              retained_branches=$((retained_branches + 1))
-              echo "local branch は保持しました(未マージ判定): $branch"
-            fi
-          fi
+          id=$((id + 1))
+          printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+            "$id" "''${wt_path#"$base"/}" "$branch" "$remote_state" "$merged" "$dirty" \
+            "$last_date" "$wt_path" "$repo" "$last_commit" "$changes" >>"$GWC_WORK/items.tsv"
+          if [ -t 2 ]; then printf "\r候補を集めています… %d 件" "$id" >&2; fi
         done < <(
           git -C "$repo" worktree list --porcelain 2>/dev/null | awk '
             function emit() {
@@ -373,6 +359,98 @@ let
           '
         )
       done
+      if [ -t 2 ] && [ "$id" -gt 0 ]; then echo >&2; fi
+
+      for p in "''${locked_paths[@]}"; do
+        echo "locked のため候補から外しました: $p"
+      done
+
+      removed_worktrees=0
+      retained_branches=0
+      failures=0
+
+      if [ "$id" -eq 0 ]; then
+        echo "消す候補の worktree はありません。"
+      elif [ "$dry_run" = true ]; then
+        echo "[dry-run] 削除候補 $id 件:"
+        render | cut -f2- | sed 's/^\[ \] /  /'
+      else
+        case "$0" in
+          */*) self="$0" ;;
+          *) self=$(command -v -- "$0") ;;
+        esac
+        q_self=$(printf '%q' "$self")
+        reload="reload($q_self __render)"
+        fzf_status=0
+        render | fzf --ansi --reverse --no-sort --track --id-nth=1 \
+          --delimiter='\t' --with-nth=2.. \
+          --prompt 'worktree> ' \
+          --header "Tab/Space: 選ぶ・外す  Ctrl-A: 表示中を全部選ぶ  Ctrl-D: 表示中を全部外す  Enter: 決める  Esc: やめる" \
+          --preview "$q_self __preview {1}" --preview-window 'down,40%,wrap' \
+          --bind "tab:execute-silent($q_self __toggle {1})+down+$reload" \
+          --bind "space:execute-silent($q_self __toggle {1})+down+$reload" \
+          --bind "ctrl-a:execute-silent($q_self __select {*f})+$reload" \
+          --bind "ctrl-d:execute-silent($q_self __deselect {*f})+$reload" \
+          >/dev/null || fzf_status=$?
+
+        mapfile -t picked < "$GWC_WORK/selected"
+        if [ "$fzf_status" -ne 0 ] || [ "''${#picked[@]}" -eq 0 ]; then
+          echo "何も消しませんでした。"
+        else
+          dirty_count=0
+          echo "次の ''${#picked[@]} 件の worktree を消します:"
+          for pid in "''${picked[@]}"; do
+            IFS=$'\t' read -r _ rel _ _ _ dirty _ _ _ _ changes \
+              < <(awk -F'\t' -v id="$pid" '$1 == id' "$GWC_WORK/items.tsv")
+            if [ "$dirty" = true ]; then
+              dirty_count=$((dirty_count + 1))
+              echo "  - $rel  (DIRTY: 未コミットの変更 $changes 件も消える)"
+            else
+              echo "  - $rel"
+            fi
+          done
+          if [ "$dirty_count" -gt 0 ]; then
+            printf 'うち %d 件は未コミットの変更ごと消えます。よろしいですか? [y/N] ' "$dirty_count"
+          else
+            printf 'よろしいですか? [y/N] '
+          fi
+          read -r answer
+          case "$answer" in
+            y | Y | yes | YES)
+              for pid in "''${picked[@]}"; do
+                IFS=$'\t' read -r _ rel branch _ merged dirty _ wt_path repo _ _ \
+                  < <(awk -F'\t' -v id="$pid" '$1 == id' "$GWC_WORK/items.tsv")
+                echo ">>> $rel"
+                remove_args=()
+                [ "$dirty" = true ] && remove_args=(-f)
+                if ! git -C "$repo" worktree remove "''${remove_args[@]}" "$wt_path"; then
+                  echo "!!! worktree 削除に失敗しました。"
+                  failures=$((failures + 1))
+                  continue
+                fi
+                removed_worktrees=$((removed_worktrees + 1))
+
+                if [ "$branch" != '@detached' ]; then
+                  # local HEAD が origin/main より古くても、先に祖先性を確認できた場合は
+                  # その確認済みブランチだけ -D で消す。未マージ/判定不能は -d にして保持する。
+                  if [ "$merged" = yes ]; then
+                    branch_delete=(-D)
+                  else
+                    branch_delete=(-d)
+                  fi
+                  if git -C "$repo" branch "''${branch_delete[@]}" "$branch"; then
+                    echo "local branch も削除しました: $branch"
+                  else
+                    retained_branches=$((retained_branches + 1))
+                    echo "local branch は保持しました(未マージ判定): $branch"
+                  fi
+                fi
+              done
+              ;;
+            *) echo "中止しました。何も消していません。" ;;
+          esac
+        fi
+      fi
 
       for repo in "''${!prune_roots[@]}"; do
         echo
@@ -382,7 +460,7 @@ let
           continue
         fi
         printf 'stale 管理情報を prune しますか? [y/N] '
-        read -r prune_answer <&3
+        read -r prune_answer
         case "$prune_answer" in
           y | Y | yes | YES) git -C "$repo" worktree prune --verbose ;;
           *) echo "prune をスキップしました。" ;;
@@ -390,7 +468,7 @@ let
       done
 
       echo
-      echo "完了: worktree削除=$removed_worktrees, branch保持=$retained_branches, スキップ=$skipped, 失敗=$failures"
+      echo "完了: worktree削除=$removed_worktrees, branch保持=$retained_branches, 失敗=$failures"
       [ "$failures" -eq 0 ]
     '';
   };
