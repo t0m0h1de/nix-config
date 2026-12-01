@@ -16,26 +16,46 @@ let
     text = ''
       usage() {
         cat <<'EOF'
-      使い方: disk-cleanup [-y] [nix|caches|docker|src ...]
+      使い方: disk-cleanup [-y] [--older-than 期間] [nix|caches|docker|src ...]
         再生成できるものだけを消してディスクを空ける。既定は見積もりだけ(何も消さない)。
         -y      実際に消す
+        --older-than 期間
+                docker のコンテナ・イメージ・ビルドキャッシュを、この期間より古いものだけにする。
+                12h / 7d / 2w の形で書く。省略するとコンテナは 24h、イメージとビルドキャッシュは古さを問わない
         対象を省略すると全部。
           nix     古い世代を消して GC し、nix store optimise する
           caches  パッケージマネージャー・ビルドツールのキャッシュ(入っているツールだけ)
-          docker  止まって 24 時間たったコンテナ・使われていないイメージ・ビルドキャッシュ(volume は触らない)
+          docker  止まったコンテナ(既定 24h より前に作られたもの)・使われていないイメージ・ビルドキャッシュ(volume は触らない)
           src     ghq root 配下の .terragrunt-cache / .terraform / node_modules / ビルドの target
       EOF
       }
 
       apply=0
       targets=()
-      for a in "$@"; do
-        case "$a" in
+      docker_until=""
+      while [ "$#" -gt 0 ]; do
+        case "$1" in
           -y | --yes) apply=1 ;;
           -h | --help) usage; exit 0 ;;
-          nix | caches | docker | src) targets+=("$a") ;;
+          --older-than)
+            [ "$#" -ge 2 ] || { echo "--older-than には期間が必要です(例: 7d)" >&2; exit 2; }
+            shift
+            # docker の until は Go の duration(h まで)なので、時間に直して渡す
+            case "$1" in
+              *[0-9]h) n="''${1%h}"; mult=1 ;;
+              *[0-9]d) n="''${1%d}"; mult=24 ;;
+              *[0-9]w) n="''${1%w}"; mult=168 ;;
+              *) n=x; mult=0 ;;
+            esac
+            case "$n" in
+              "" | *[!0-9]*) echo "期間は 12h / 7d / 2w の形で書く: $1" >&2; exit 2 ;;
+            esac
+            docker_until="$((n * mult))h"
+            ;;
+          nix | caches | docker | src) targets+=("$1") ;;
           *) usage >&2; exit 2 ;;
         esac
+        shift
       done
       [ ''${#targets[@]} -gt 0 ] || targets=(nix caches docker src)
 
@@ -137,13 +157,20 @@ let
           return 0
         fi
         reclaimable() { printf '%s\n' "$df" | awk -F'\t' -v t="$1" '$1 == t { sub(/ .*/, "", $2); print $2 }'; }
-        item containers "$(reclaimable Containers)" "docker container prune -f --filter until=24h(止まって 24 時間たったもの)"
-        item images "$(reclaimable Images)" "docker image prune -a -f(コンテナから使われていないもの全部。次回は pull し直し)"
-        item build-cache "$(reclaimable 'Build Cache')" "docker builder prune -a -f(次回のビルドは遅くなる)"
+        # until はコンテナ・イメージでは作られた時刻で判定する(pull した日や止めた日ではない)。
+        local container_until="''${docker_until:-24h}" age=() what="全部"
+        if [ -n "$docker_until" ]; then
+          age=(--filter "until=$docker_until")
+          what="のうち $docker_until より前に作られたもの"
+        fi
+        item containers "$(reclaimable Containers)" "docker container prune -f --filter until=$container_until(止まっていて $container_until より前に作られたもの)"
+        item images "$(reclaimable Images)" "docker image prune -a -f ''${age[*]}(コンテナから使われていないもの$what。次回は pull し直し)"
+        item build-cache "$(reclaimable 'Build Cache')" "docker builder prune -a -f ''${age[*]}(次回のビルドは遅くなる)"
         item volumes "$(reclaimable 'Local Volumes')" "(消さない。要らなければ docker volume ls から手で)"
-        run docker container prune -f --filter until=24h
-        run docker image prune -a -f
-        run docker builder prune -a -f
+        [ -z "$docker_until" ] || echo "  (大きさは docker system df の値で、期間の絞り込みは反映していない)"
+        run docker container prune -f --filter "until=$container_until"
+        run docker image prune -a -f "''${age[@]}"
+        run docker builder prune -a -f "''${age[@]}"
         # colima の VM のディスクは sparse なので、VM の中で空けただけでは Mac 側の空きは戻らない。
         # fstrim で未使用ブロックを返す(放っておいても VM の fstrim.timer が週 1 回やる)。
         if [ "$apply" = 1 ] && has colima && [ "$(docker context show 2>/dev/null)" = colima ]; then

@@ -173,7 +173,7 @@ home-manager switch --flake .#darwin  # macOS（個人用）
 
 - `nix`: 古い世代を消して GC し（`nh clean` と同じ保持数）、`nix store optimise` する
 - `caches`: npm・Go・pnpm・uv・pre-commit・mise・pip・poetry・Coursier・grype・trivy のキャッシュ（入っているツールだけ）
-- `docker`: 止まって 24 時間たったコンテナ・コンテナから使われていないイメージ・ビルドキャッシュ（次回は pull・ビルドし直し）。volume は消さない。colima なら最後に VM の中で fstrim して、Mac 側の空きを戻す
+- `docker`: 止まって 24 時間たったコンテナ・コンテナから使われていないイメージ・ビルドキャッシュ（次回は pull・ビルドし直し）。volume は消さない。`--older-than 7d` のように付けると、3 つともその期間より前に作られたものだけにする（コンテナの既定は 24h、ほかは古さを問わない）。colima なら最後に VM の中で fstrim して、Mac 側の空きを戻す
 - `src`: `ghq root` 配下の `.terragrunt-cache`・`.terraform`・`node_modules`・ビルドの `target`（次回は再 install・フルビルドになる）
 
 ```bash
