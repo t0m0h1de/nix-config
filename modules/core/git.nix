@@ -152,6 +152,7 @@ let
 
       base="''${GIT_WORKTREE_CLEANUP_ROOT:-$HOME/src}"
       include_all=false
+      merged_only=false
       dry_run=false
       fetch_prune=false
       older_than=""
@@ -170,6 +171,10 @@ let
       Options:
         --all       upstream が gone でない linked worktree も候補に含める
         --fetch     各 repository で git fetch --prune origin を先に実行する
+        --merged    候補のうち origin/main にマージ済みで clean なものを、
+                    選択画面を出さずに全部消す(消す前に 1 回だけ確かめる)。
+                    コミットの無いブランチもマージ済みと判定されるので、
+                    --all と組み合わせるときは一覧をよく確かめる
         --older-than DURATION
                     最終コミットが指定期間より古いものだけを候補にする
                     例: 1month, 30d, 2weeks
@@ -183,6 +188,7 @@ let
       while [ "$#" -gt 0 ]; do
         case "$1" in
           --all) include_all=true; shift ;;
+          --merged) merged_only=true; shift ;;
           --fetch) fetch_prune=true; shift ;;
           --older-than)
             [ "$#" -ge 2 ] || { echo "--older-than には期間が必要です" >&2; exit 2; }
@@ -281,6 +287,7 @@ let
 
       id=0
       locked_paths=()
+      dirty_merged_paths=()
       for repo in "''${roots[@]}"; do
         # record: path / branch(@detached) / prunable / locked
         while IFS=$'\t' read -r wt_path branch prunable locked; do
@@ -331,6 +338,13 @@ let
 
           changes=$(git -C "$wt_path" status --short --untracked-files=all 2>/dev/null | awk 'NF { n++ } END { print n + 0 }') || true
           if [ "$changes" -gt 0 ]; then dirty=true; else dirty=false; fi
+          if [ "$merged_only" = true ]; then
+            [ "$merged" = yes ] || continue
+            if [ "$dirty" = true ]; then
+              dirty_merged_paths+=("$wt_path")
+              continue
+            fi
+          fi
           last_date=$(git -C "$wt_path" log -1 --format='%ad' --date=short 2>/dev/null || echo '----------')
           last_commit=$(git -C "$wt_path" log -1 --format='%h %ad %s' --date=short 2>/dev/null || echo 'HEAD unavailable')
           id=$((id + 1))
@@ -364,6 +378,9 @@ let
       for p in "''${locked_paths[@]}"; do
         echo "locked のため候補から外しました: $p"
       done
+      for p in "''${dirty_merged_paths[@]}"; do
+        echo "マージ済みだが未コミットの変更があるので外しました: $p"
+      done
 
       removed_worktrees=0
       retained_branches=0
@@ -375,23 +392,28 @@ let
         echo "[dry-run] 削除候補 $id 件:"
         render | cut -f2- | sed 's/^\[ \] /  /'
       else
-        case "$0" in
-          */*) self="$0" ;;
-          *) self=$(command -v -- "$0") ;;
-        esac
-        q_self=$(printf '%q' "$self")
-        reload="reload($q_self __render)"
         fzf_status=0
-        render | fzf --ansi --reverse --no-sort --track --id-nth=1 \
-          --delimiter='\t' --with-nth=2.. \
-          --prompt 'worktree> ' \
-          --header "Tab/Space: 選ぶ・外す  Ctrl-A: 表示中を全部選ぶ  Ctrl-D: 表示中を全部外す  Enter: 決める  Esc: やめる" \
-          --preview "$q_self __preview {1}" --preview-window 'down,40%,wrap' \
-          --bind "tab:execute-silent($q_self __toggle {1})+down+$reload" \
-          --bind "space:execute-silent($q_self __toggle {1})+down+$reload" \
-          --bind "ctrl-a:execute-silent($q_self __select {*f})+$reload" \
-          --bind "ctrl-d:execute-silent($q_self __deselect {*f})+$reload" \
-          >/dev/null || fzf_status=$?
+        if [ "$merged_only" = true ]; then
+          # 選択画面は出さず、候補を全部選んだことにする
+          cut -f1 "$GWC_WORK/items.tsv" >"$GWC_WORK/selected"
+        else
+          case "$0" in
+            */*) self="$0" ;;
+            *) self=$(command -v -- "$0") ;;
+          esac
+          q_self=$(printf '%q' "$self")
+          reload="reload($q_self __render)"
+          render | fzf --ansi --reverse --no-sort --track --id-nth=1 \
+            --delimiter='\t' --with-nth=2.. \
+            --prompt 'worktree> ' \
+            --header "Tab/Space: 選ぶ・外す  Ctrl-A: 表示中を全部選ぶ  Ctrl-D: 表示中を全部外す  Enter: 決める  Esc: やめる" \
+            --preview "$q_self __preview {1}" --preview-window 'down,40%,wrap' \
+            --bind "tab:execute-silent($q_self __toggle {1})+down+$reload" \
+            --bind "space:execute-silent($q_self __toggle {1})+down+$reload" \
+            --bind "ctrl-a:execute-silent($q_self __select {*f})+$reload" \
+            --bind "ctrl-d:execute-silent($q_self __deselect {*f})+$reload" \
+            >/dev/null || fzf_status=$?
+        fi
 
         mapfile -t picked < "$GWC_WORK/selected"
         if [ "$fzf_status" -ne 0 ] || [ "''${#picked[@]}" -eq 0 ]; then
