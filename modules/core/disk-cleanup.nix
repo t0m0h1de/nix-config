@@ -4,6 +4,7 @@ let
   # 既定は見積もりだけで何も消さない。-y を付けたときだけ消す。
   #   nix     古い世代を消して GC し(nh clean と同じ保持数)、nix store optimise する
   #   caches  パッケージマネージャー・ビルドツールのキャッシュ(入っているツールだけ)
+  #   docker  止まったコンテナ・使われていないイメージ・ビルドキャッシュ(volume は触らない)
   #   src     ghq root 配下の .terragrunt-cache / .terraform / node_modules / ビルドの target
   # src は作業中のリポジトリにも効く(次回は再 install・フルビルドになる)ので、定期実行はしない。
   # 古い世代の定期 GC は nh.nix の nh clean が受け持つ。
@@ -15,12 +16,13 @@ let
     text = ''
       usage() {
         cat <<'EOF'
-      使い方: disk-cleanup [-y] [nix|caches|src ...]
+      使い方: disk-cleanup [-y] [nix|caches|docker|src ...]
         再生成できるものだけを消してディスクを空ける。既定は見積もりだけ(何も消さない)。
         -y      実際に消す
         対象を省略すると全部。
           nix     古い世代を消して GC し、nix store optimise する
           caches  パッケージマネージャー・ビルドツールのキャッシュ(入っているツールだけ)
+          docker  止まって 24 時間たったコンテナ・使われていないイメージ・ビルドキャッシュ(volume は触らない)
           src     ghq root 配下の .terragrunt-cache / .terraform / node_modules / ビルドの target
       EOF
       }
@@ -31,11 +33,11 @@ let
         case "$a" in
           -y | --yes) apply=1 ;;
           -h | --help) usage; exit 0 ;;
-          nix | caches | src) targets+=("$a") ;;
+          nix | caches | docker | src) targets+=("$a") ;;
           *) usage >&2; exit 2 ;;
         esac
       done
-      [ ''${#targets[@]} -gt 0 ] || targets=(nix caches src)
+      [ ''${#targets[@]} -gt 0 ] || targets=(nix caches docker src)
 
       if [ "$(uname -s)" = Darwin ]; then
         cache_home="$HOME/Library/Caches"
@@ -119,6 +121,34 @@ let
           item "$(basename "$d")" "$(size "$d")" "rm -rf $d"
           run rm -rf "$d"
         done
+      }
+
+      # docker は brew 管理(Nix 管理外)なので、入っていて daemon が動いているときだけ。
+      # volume は DB などの唯一の実体のことがあるので消さない(見積もりにだけ出す)。
+      clean_docker() {
+        echo "== docker"
+        if ! has docker; then
+          item "(無し)" "-" "docker が入っていない"
+          return 0
+        fi
+        local df
+        if ! df="$(docker system df --format '{{.Type}}\t{{.Reclaimable}}' 2>/dev/null)"; then
+          item "(停止中)" "-" "docker の daemon に繋がらない(colima start してから)"
+          return 0
+        fi
+        reclaimable() { printf '%s\n' "$df" | awk -F'\t' -v t="$1" '$1 == t { sub(/ .*/, "", $2); print $2 }'; }
+        item containers "$(reclaimable Containers)" "docker container prune -f --filter until=24h(止まって 24 時間たったもの)"
+        item images "$(reclaimable Images)" "docker image prune -a -f(コンテナから使われていないもの全部。次回は pull し直し)"
+        item build-cache "$(reclaimable 'Build Cache')" "docker builder prune -a -f(次回のビルドは遅くなる)"
+        item volumes "$(reclaimable 'Local Volumes')" "(消さない。要らなければ docker volume ls から手で)"
+        run docker container prune -f --filter until=24h
+        run docker image prune -a -f
+        run docker builder prune -a -f
+        # colima の VM のディスクは sparse なので、VM の中で空けただけでは Mac 側の空きは戻らない。
+        # fstrim で未使用ブロックを返す(放っておいても VM の fstrim.timer が週 1 回やる)。
+        if [ "$apply" = 1 ] && has colima && [ "$(docker context show 2>/dev/null)" = colima ]; then
+          run colima ssh -- sudo fstrim -v /var/lib/docker
+        fi
       }
 
       # target はビルド成果物のときだけ(sbt / Cargo / Maven / dbt と、sbt の project/ の中)。
