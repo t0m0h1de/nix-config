@@ -20,8 +20,12 @@ let
         再生成できるものだけを消してディスクを空ける。既定は見積もりだけ(何も消さない)。
         -y      実際に消す
         --older-than 期間
-                docker のコンテナ・イメージ・ビルドキャッシュを、この期間より古いものだけにする。
-                12h / 7d / 2w の形で書く。省略するとコンテナは 24h、イメージとビルドキャッシュは古さを問わない
+                この期間より古いものだけを消す。12h / 7d / 2w の形で書く。
+                  nix     この期間内の世代を残す(nh clean の --keep-since を置き換える。残す世代数はそのまま)
+                  docker  コンテナ・イメージ・ビルドキャッシュを、作られてから期間より古いものだけにする
+                          (省略するとコンテナは 24h、イメージとビルドキャッシュは古さを問わない)
+                  src     直下と 1 つ下が期間内に更新されていないものだけにする(最近作業したリポジトリのものは残る)
+                  caches  効かない(各ツールの掃除コマンドが古さで絞れないため)
         対象を省略すると全部。
           nix     古い世代を消して GC し、nix store optimise する
           caches  パッケージマネージャー・ビルドツールのキャッシュ(入っているツールだけ)
@@ -32,7 +36,7 @@ let
 
       apply=0
       targets=()
-      docker_until=""
+      older_h=""
       while [ "$#" -gt 0 ]; do
         case "$1" in
           -y | --yes) apply=1 ;;
@@ -40,7 +44,7 @@ let
           --older-than)
             [ "$#" -ge 2 ] || { echo "--older-than には期間が必要です(例: 7d)" >&2; exit 2; }
             shift
-            # docker の until は Go の duration(h まで)なので、時間に直して渡す
+            # 時間に直して持つ(docker の until は Go の duration で h まで。nh も h を受け付ける)
             case "$1" in
               *[0-9]h) n="''${1%h}"; mult=1 ;;
               *[0-9]d) n="''${1%d}"; mult=24 ;;
@@ -50,7 +54,7 @@ let
             case "$n" in
               "" | *[!0-9]*) echo "期間は 12h / 7d / 2w の形で書く: $1" >&2; exit 2 ;;
             esac
-            docker_until="$((n * mult))h"
+            older_h="$((n * mult))"
             ;;
           nix | caches | docker | src) targets+=("$1") ;;
           *) usage >&2; exit 2 ;;
@@ -91,13 +95,19 @@ let
 
       clean_nix() {
         echo "== nix"
-        local gens log
+        local gens log i
+        local nh_args=(${nhArgs})
+        if [ -n "$older_h" ]; then
+          for i in "''${!nh_args[@]}"; do
+            [ "''${nh_args[$i]}" = --keep-since ] && nh_args[i + 1]="''${older_h}h"
+          done
+        fi
         gens="$(find "''${XDG_STATE_HOME:-$HOME/.local/state}/nix/profiles" -maxdepth 1 -name '*-link' 2>/dev/null | wc -l)" || gens="?"
-        item "世代" "$gens 個" "nh clean user ${nhArgs}"
+        item "世代" "$gens 個" "nh clean user ''${nh_args[*]}"
         item "最適化" "-" "nix store optimise(同じ中身のファイルをハードリンクにまとめる)"
         [ "$apply" = 1 ] || return 0
         log="$(mktemp)"
-        if ! nh clean user ${nhArgs} 2>&1 | tee "$log"; then
+        if ! nh clean user "''${nh_args[@]}" 2>&1 | tee "$log"; then
           echo "  !!! nh clean が失敗した。nix store optimise は飛ばす" >&2
           macl_hint "$log"
           rm -f "$log"
@@ -109,6 +119,7 @@ let
 
       clean_caches() {
         echo "== caches"
+        [ -z "$older_h" ] || echo "  (--older-than は caches には効かない)"
         if has npm; then
           item npm "$(size "$(npm config get cache)")" "npm cache clean --force"
           run npm cache clean --force
@@ -158,16 +169,17 @@ let
         fi
         reclaimable() { printf '%s\n' "$df" | awk -F'\t' -v t="$1" '$1 == t { sub(/ .*/, "", $2); print $2 }'; }
         # until はコンテナ・イメージでは作られた時刻で判定する(pull した日や止めた日ではない)。
-        local container_until="''${docker_until:-24h}" age=() what="全部"
-        if [ -n "$docker_until" ]; then
-          age=(--filter "until=$docker_until")
-          what="のうち $docker_until より前に作られたもの"
+        local container_until="24h" age=() what="全部"
+        if [ -n "$older_h" ]; then
+          container_until="''${older_h}h"
+          age=(--filter "until=''${older_h}h")
+          what="のうち ''${older_h}h より前に作られたもの"
         fi
         item containers "$(reclaimable Containers)" "docker container prune -f --filter until=$container_until(止まっていて $container_until より前に作られたもの)"
         item images "$(reclaimable Images)" "docker image prune -a -f ''${age[*]}(コンテナから使われていないもの$what。次回は pull し直し)"
         item build-cache "$(reclaimable 'Build Cache')" "docker builder prune -a -f ''${age[*]}(次回のビルドは遅くなる)"
         item volumes "$(reclaimable 'Local Volumes')" "(消さない。要らなければ docker volume ls から手で)"
-        [ -z "$docker_until" ] || echo "  (大きさは docker system df の値で、期間の絞り込みは反映していない)"
+        [ -z "$older_h" ] || echo "  (大きさは docker system df の値で、期間の絞り込みは反映していない)"
         run docker container prune -f --filter "until=$container_until"
         run docker image prune -a -f "''${age[@]}"
         run docker builder prune -a -f "''${age[@]}"
@@ -192,7 +204,7 @@ let
 
       clean_src() {
         echo "== src"
-        local root list d name
+        local root list d name recent=0
         root="$(ghq root 2>/dev/null || echo "$HOME/src")"
         [ -d "$root" ] || { item "(無し)" "-" "$root"; return 0; }
         list="$(mktemp)"
@@ -207,9 +219,16 @@ let
             echo "  (残す: terraform.tfstate がある $d)"
             continue
           fi
+          # 直下と 1 つ下のどれかが期間内に更新されていれば、最近使っているとみなして残す
+          # (node_modules は install、.terraform は init、target はビルドで更新される)。
+          if [ -n "$older_h" ] && [ -n "$(find "$d" -maxdepth 2 -mmin "-$((older_h * 60))" -print -quit 2>/dev/null)" ]; then
+            recent=$((recent + 1))
+            continue
+          fi
           printf '%s\0' "$d" >>"$list"
         done < <(find -H "$root" -name .git -prune -o -type d \
           \( -name .terragrunt-cache -o -name .terraform -o -name node_modules -o -name target \) -prune -print0)
+        [ "$recent" -eq 0 ] || echo "  (残す: ''${older_h}h 以内に更新された $recent 個)"
         for name in .terragrunt-cache .terraform node_modules target; do
           local n s
           n="$(tr '\0' '\n' <"$list" | grep -c "/$name\$")" || true
