@@ -27,9 +27,16 @@
       url = "github:nix-community/home-manager";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    # Rex(Superlogical のターミナル兼マルチプレクサ)。配布バイナリを包んだ公式 flake。
+    # flake.lock には版ごとの固定 URL が記録されるので、`nix flake update rex` で stable の最新に上がる。
+    rex = {
+      url = "https://pkgs.superlogical.com/rex/nix/stable.tar.gz";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
-  outputs = { self, nixpkgs, home-manager, nixvim, nix-zenn-cli, hunk, ... }:
+  outputs = { self, nixpkgs, home-manager, nixvim, nix-zenn-cli, hunk, rex, ... }:
     let
       customOverlay = import ./overlays { inherit nix-zenn-cli hunk; };
       mkPkgs = system: import nixpkgs {
@@ -43,6 +50,7 @@
         };
         modules = [
           nixvim.homeModules.nixvim
+          rex.homeManagerModules.default
           ./home.nix
           ({ lib, ... }: lib.mkIf (homeUsername != null) {
             home.username = homeUsername;

@@ -144,7 +144,7 @@ home-manager switch --flake .#darwin  # macOS（個人用）
 
 | 対象 | 曜日 | 更新方法 |
 | --- | --- | --- |
-| `flake.lock`(nixpkgs / home-manager / nixvim / hunk / nix-zenn-cli) | 月 | `nix flake update` |
+| `flake.lock`(nixpkgs / home-manager / nixvim / hunk / nix-zenn-cli / rex) | 月 | `nix flake update` |
 | `pup` | 火 | `scripts/update/pup.sh`(全 system 分の hash を `overlays/sources/pup.json` に書く) |
 | `terminal-browser` | 水 | `scripts/update/terminal-browser.sh`(公式インストーラから `overlays/sources/terminal-browser.json` を更新) |
 | `roots` | 木 | `nix-update --flake roots`(最新リリース) |
