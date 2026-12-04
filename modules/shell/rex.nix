@@ -41,12 +41,19 @@
     p("[", "pane.copy_mode.enter")
     p("shift+/", "client.palette.toggle")   -- ?
 
-    -- リサイズ(herdr の resize_mode と同じく prefix+r で入り、h/j/k/l で動かす。Escape で抜ける)
-    p("r", "client.mode.enter", { name = "resize" })
-    rex.bind("resize/h", "pane.resize", { direction = "left" })
-    rex.bind("resize/j", "pane.resize", { direction = "down" })
-    rex.bind("resize/k", "pane.resize", { direction = "up" })
-    rex.bind("resize/l", "pane.resize", { direction = "right" })
+    p("shift+g", "client.settings")
+
+    -- リサイズ: tmux と同じく prefix+H/J/K/L で 5 ずつ。Rex には tmux の -r(連打)の待ち時間が
+    -- ないので、prefix+r で repeat モードに入れば H/J/K/L を続けて押せる(Enter / Escape で抜ける)。
+    -- (この形は Rex のオンボーディングが tmux.conf から移したものに倣った)
+    rex.mode("repeat", { exclusive = true })
+    p("r", "client.mode.enter", { name = "repeat" })
+    rex.bind("repeat/enter", "client.mode.exit")
+    rex.bind("repeat/escape", "client.mode.exit")
+    for key, dir in pairs({ h = "left", j = "down", k = "up", l = "right" }) do
+      p("shift+" .. key, "pane.resize", { amount = 5, direction = dir })
+      rex.bind("repeat/shift+" .. key, "pane.resize", { amount = 5, direction = dir })
+    end
   '';
 
   # Rex のターミナルは、アプリ同梱の rex があるディレクトリを REX_BIN_DIR に入れて PATH の先頭に置くが、
