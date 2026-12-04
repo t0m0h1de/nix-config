@@ -286,7 +286,10 @@ in
     # herdr の概念対応: workspace ≈ tmux session / tab ≈ tmux window / pane ≈ tmux pane。
     # ※ herdr のモデル差で完全一致できない項目(リサイズ等)は末尾コメント参照。
     [keys]
-    prefix = "ctrl+b"                          # tmux: prefix = C-b
+    # prefix は入れ子にしても取り合わないよう、層ごとに分ける: tmux = ctrl+b、herdr = ctrl+g、
+    # Rex = cmd+b(modules/shell/rex.nix)。prefix の後に打つ文字は 3 つとも tmux に揃える。
+    # ctrl+g はシェル(入力の取り消し)と nvim(ファイル情報)にあるが、どちらも普段使わない。
+    prefix = "ctrl+g"
 
     # --- セッション (herdr workspace ≈ tmux session) ---
     # prefix+s は自前の fzf フロート Spaces ピッカー([[keys.command]] 末尾)に割当。
