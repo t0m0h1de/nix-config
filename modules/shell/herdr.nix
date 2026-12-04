@@ -1,5 +1,19 @@
 { pkgs, lib, ... }:
 let
+  # vim-herdr-navigation に、herdr のペインの端では pane-nav(modules/shell/pane-nav)へ渡す処理を足す。
+  # 上流は端でも herdr のペイン移動を呼ぶだけ(何も起きない)なので、そこで外側の tmux / Rex を試させる。
+  paneNav = pkgs.callPackage ./pane-nav/package.nix { };
+  herdrNavPlugin = pkgs.vim-herdr-navigation.overrideAttrs (old: {
+    postPatch = (old.postPatch or "") + ''
+            substituteInPlace navigate.sh \
+              --replace-fail \
+                'elif [ -n "$pane" ]; then' \
+                'elif [ -n "$pane" ] && [ "$("$herdr" pane edges --pane "$pane" 2>/dev/null | jq -r --arg d "$dir" ".result.edges[\$d] | tostring" 2>/dev/null)" = true ]; then
+        exec ${paneNav}/bin/pane-nav "$dir" --from herdr
+      elif [ -n "$pane" ]; then'
+    '';
+  });
+
   # --- フロート Spaces ピッカー (fzf, 自前 MRU) ---
   # サイドバー(Spaces一覧)の代替として prefix+s で fzf ピッカーを一時ペインに開き、
   # workspace を絞り込み → enter で focus する(ネイティブ workspace_picker は prefix+shift+s に退避)。
@@ -416,6 +430,6 @@ in
   # herdr サーバ未起動時は失敗し得るので best-effort(|| true)。反映後 `herdr plugin list` で確認。
   home.activation.herdrLinkNavPlugin = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     ${pkgs.herdr}/bin/herdr plugin unlink vim-herdr-navigation > /dev/null 2>&1 || true
-    ${pkgs.herdr}/bin/herdr plugin link "${pkgs.vim-herdr-navigation}" > /dev/null 2>&1 || true
+    ${pkgs.herdr}/bin/herdr plugin link "${herdrNavPlugin}" > /dev/null 2>&1 || true
   '';
 }

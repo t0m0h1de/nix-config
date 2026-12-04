@@ -269,6 +269,11 @@
         if vim.api.nvim_get_current_win() ~= prev then
           return
         end
+        -- pane-nav(modules/shell/pane-nav)があれば任せる: herdr → tmux → Rex の順に、端でない層のペインを動かす。
+        if vim.fn.executable("pane-nav") == 1 then
+          vim.fn.system({ "pane-nav", dir })
+          return
+        end
         if vim.env.HERDR_PANE_ID and vim.env.HERDR_PANE_ID ~= "" then
           local herdr = vim.env.HERDR_BIN_PATH
           if herdr == nil or herdr == "" then

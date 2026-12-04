@@ -190,6 +190,14 @@ disk-cleanup -y caches   # キャッシュだけ消す
 
 `herdr-gc` は、herdr のペインを一覧から選んで、まとめて閉じる。作業していたディレクトリが消えたペイン（✗）・シェルだけのペインを上に並べ、fzf で選ぶ（Tab で複数、Enter で決める）。右にはそのペインの今の画面が出る。閉じる前にもう一度確かめる。打ったペイン自身は候補に出さない。
 
+### ペインの移動（pane-nav）
+
+Ctrl+h/j/k/l で、Rex・herdr・tmux のペインと Neovim の split をまたいで移動する。入れ子（Rex の中の herdr / tmux の中の nvim など）でも、まず一番内側が動き、その層の端まで来たら外側の層のペインへ移る。プレフィックスは層ごとに分けている（Rex `cmd+b`、herdr `ctrl+g`、tmux `ctrl+b`）。
+
+- Rex は、前で nvim・herdr・tmux・fzf・ssh が動いているときはキーを中へ渡し、それ以外ならペインを動かす（`modules/shell/pane-nav/rex-keys.lua`）。
+- 各層が端に来たら `pane-nav` を呼び、herdr → tmux → Rex の順に、端でない層のペインを動かす。Rex は、Rex のターミナルの中で起こしたもの（`REX_BLOCK` があるもの）からだけ動かす。
+- ssh の先から手元の Rex へは抜けられない（Rex のリモートセッションの中なら、その中では動く）。
+
 ### 開発ツールの追従（dev-refresh）
 
 `dev-refresh` は、このリポジトリの最新 main を `nh home switch` し、対象リポジトリの最新の既定ブランチで
