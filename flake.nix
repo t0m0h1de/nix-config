@@ -34,9 +34,15 @@
       url = "https://pkgs.superlogical.com/rex/nix/stable.tar.gz";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    # pane-nav: Ctrl+h/j/k/l で Neovim・herdr・tmux・Rex のペインをまたいで移動する(自作)。
+    pane-nav = {
+      url = "github:t0m0h1de/pane-nav";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
-  outputs = { self, nixpkgs, home-manager, nixvim, nix-zenn-cli, hunk, rex, ... }:
+  outputs = { self, nixpkgs, home-manager, nixvim, nix-zenn-cli, hunk, rex, pane-nav, ... }:
     let
       customOverlay = import ./overlays { inherit nix-zenn-cli hunk; };
       mkPkgs = system: import nixpkgs {
@@ -51,6 +57,7 @@
         modules = [
           nixvim.homeModules.nixvim
           rex.homeManagerModules.default
+          pane-nav.homeManagerModules.default
           ./home.nix
           ({ lib, ... }: lib.mkIf (homeUsername != null) {
             home.username = homeUsername;

@@ -148,7 +148,6 @@ home-manager switch --flake .#darwin  # macOS（個人用）
 | `pup` | 火 | `scripts/update/pup.sh`(全 system 分の hash を `overlays/sources/pup.json` に書く) |
 | `terminal-browser` | 水 | `scripts/update/terminal-browser.sh`(公式インストーラから `overlays/sources/terminal-browser.json` を更新) |
 | `roots` | 木 | `nix-update --flake roots`(最新リリース) |
-| `vim-herdr-navigation` | 金 | `nix-update --flake --version=branch vim-herdr-navigation`(既定ブランチの最新コミット) |
 | `kube-tmux` | 土 | `nix-update --flake --version=branch kube-tmux`(同上) |
 
 `nixpkgs-hunk` は意図的に rev を固定しているため更新対象外(`flake.nix` のコメント参照)。
@@ -192,11 +191,7 @@ disk-cleanup -y caches   # キャッシュだけ消す
 
 ### ペインの移動（pane-nav）
 
-Ctrl+h/j/k/l で、Rex・herdr・tmux のペインと Neovim の split をまたいで移動する。入れ子（Rex の中の herdr / tmux の中の nvim など）でも、まず一番内側が動き、その層の端まで来たら外側の層のペインへ移る。プレフィックスは層ごとに分けている（Rex `cmd+b`、herdr `ctrl+g`、tmux `ctrl+b`）。
-
-- Rex は、前で nvim・herdr・tmux・fzf・ssh が動いているときはキーを中へ渡し、それ以外ならペインを動かす（`modules/shell/pane-nav/rex-keys.lua`）。
-- 各層が端に来たら `pane-nav` を呼び、herdr → tmux → Rex の順に、端でない層のペインを動かす。Rex は、Rex のターミナルの中で起こしたもの（`REX_BLOCK` があるもの）からだけ動かす。
-- ssh の先から手元の Rex へは抜けられない（Rex のリモートセッションの中なら、その中では動く）。
+Ctrl+h/j/k/l で、Rex・herdr・tmux のペインと Neovim の split をまたいで移動する（自作の [pane-nav](https://github.com/t0m0h1de/pane-nav) を flake の入力で使う）。入れ子（Rex の中の herdr、tmux の中の nvim など）でも、まず一番内側が動き、その層の端まで来たら外側の層のペインへ移る。プレフィックスは層ごとに分けている（Rex `cmd+b`、herdr `ctrl+g`、tmux `ctrl+b`）。設定は `modules/shell/pane-nav.nix`。手元の pane-nav の変更を試すときは `nh home switch -c work . -- --override-input pane-nav path:../pane-nav`。
 
 ### 開発ツールの追従（dev-refresh）
 

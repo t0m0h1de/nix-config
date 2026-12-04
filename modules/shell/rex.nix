@@ -54,7 +54,7 @@
       p("shift+" .. key, "pane.resize", { amount = 5, direction = dir })
       rex.bind("repeat/shift+" .. key, "pane.resize", { amount = 5, direction = dir })
     end
-  '' + builtins.readFile ./pane-nav/rex-keys.lua;
+  '';
 
   # Rex のターミナルは、アプリ同梱の rex があるディレクトリを REX_BIN_DIR に入れて PATH の先頭に置くが、
   # zsh の初期化で PATH が組み直されると Nix の rex が先に来る。アプリの版と揃えるため戻す

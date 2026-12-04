@@ -7,7 +7,7 @@
     ./tmux.nix
     ./herdr.nix
     ./rex.nix
-    ./pane-nav
+    ./pane-nav.nix
     ./tools.nix
   ];
 }

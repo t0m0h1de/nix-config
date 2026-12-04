@@ -7,7 +7,7 @@ final: prev:
   hunk = hunk.packages.${final.stdenv.hostPlatform.system}.default;
 
   # ここから下の自前パッケージは .github/workflows/update.yml が定期的に bump PR を作る。
-  # nix-update で更新するもの(roots / kube-tmux / vim-herdr-navigation)は version・rev・hash を
+  # nix-update で更新するもの(roots / kube-tmux)は version・rev・hash を
   # このファイルに直書きし、専用スクリプトで更新するもの(pup / terminal-browser)は
   # overlays/sources/*.json に切り出している(scripts/update/ 参照)。
 
@@ -24,37 +24,6 @@ final: prev:
     installPhase = ''
       install -Dm755 kube.tmux $out/bin/kube.tmux
     '';
-  };
-
-  # vim-herdr-navigation: Ctrl+h/j/k/l で herdr ペインと Vim/Neovim split をシームレスに移動
-  # する(vim-tmux-navigator の herdr 版)。herdr プラグインのソース一式で、modules/shell/herdr.nix が
-  # activation で `herdr plugin link` する。
-  #
-  # navigate.sh の passthrough 既定を fzf に焼き込むパッチを当てている。
-  # 上流は Ctrl+h/j/k/l を Vim/Neovim にしか転送せず、fzf 等の TUI 前面では herdr のペイン移動に
-  # 消費されてしまう(→ fzf の選択移動 Ctrl+j/k が効かない)。env HERDR_NAV_PASSTHROUGH_RE で
-  # opt-in できるが、herdr サーバへの env 継承は起動タイミング依存で不確実だったため、サーバが毎回
-  # 実行する navigate.sh 自体の既定を fzf にする(env が設定されていればそちらが優先されるまま)。
-  vim-herdr-navigation = final.stdenvNoCC.mkDerivation {
-    pname = "vim-herdr-navigation";
-    version = "0.1.0-unstable-2026-11-02";
-    src = final.fetchFromGitHub {
-      owner = "paulbkim-dev";
-      repo = "vim-herdr-navigation";
-      rev = "7873100eb47212269005c693effb2a844986b30f";
-      hash = "sha256-clp3xPU7FfcfDookBI2SDSFQLygWke3gaG0RH2T7Jy0=";
-    };
-    postPatch = ''
-      substituteInPlace navigate.sh \
-        --replace-fail 'passthrough_re="''${HERDR_NAV_PASSTHROUGH_RE:-}"' \
-                       'passthrough_re="''${HERDR_NAV_PASSTHROUGH_RE:-fzf}"'
-    '';
-    dontBuild = true;
-    installPhase = ''
-      cp -r . $out
-    '';
-    # 上流のスクリプトをそのまま置く(shebang の書き換え等をしない)。
-    dontFixup = true;
   };
 
   roots = final.buildGoModule rec {

@@ -1,19 +1,5 @@
 { pkgs, lib, ... }:
 let
-  # vim-herdr-navigation に、herdr のペインの端では pane-nav(modules/shell/pane-nav)へ渡す処理を足す。
-  # 上流は端でも herdr のペイン移動を呼ぶだけ(何も起きない)なので、そこで外側の tmux / Rex を試させる。
-  paneNav = pkgs.callPackage ./pane-nav/package.nix { };
-  herdrNavPlugin = pkgs.vim-herdr-navigation.overrideAttrs (old: {
-    postPatch = (old.postPatch or "") + ''
-            substituteInPlace navigate.sh \
-              --replace-fail \
-                'elif [ -n "$pane" ]; then' \
-                'elif [ -n "$pane" ] && [ "$("$herdr" pane edges --pane "$pane" 2>/dev/null | jq -r --arg d "$dir" ".result.edges[\$d] | tostring" 2>/dev/null)" = true ]; then
-        exec ${paneNav}/bin/pane-nav "$dir" --from herdr
-      elif [ -n "$pane" ]; then'
-    '';
-  });
-
   # --- フロート Spaces ピッカー (fzf, 自前 MRU) ---
   # サイドバー(Spaces一覧)の代替として prefix+s で fzf ピッカーを一時ペインに開き、
   # workspace を絞り込み → enter で focus する(ネイティブ workspace_picker は prefix+shift+s に退避)。
@@ -335,7 +321,7 @@ in
     split_horizontal = "prefix+\""             # tmux: prefix+" (split-window -v / 上下分割)
     close_pane = "prefix+x"                    # tmux: prefix+x (kill-pane)
     zoom = "prefix+z"                          # tmux: prefix+z (resize-pane -Z)
-    # ペイン移動: tmux 既定の prefix+方向キー(select-pane)。C-hjkl は vim-herdr-navigation(下 [[keys.command]])で対応。
+    # ペイン移動: tmux 既定の prefix+方向キー(select-pane)。C-hjkl は pane-nav(下 [[keys.command]])で対応。
     focus_pane_left = "prefix+left"
     focus_pane_down = "prefix+down"
     focus_pane_up = "prefix+up"
@@ -375,34 +361,32 @@ in
     width = "70%"
     height = "70%"
 
-    # vim-herdr-navigation: 直接の Ctrl+h/j/k/l をプラグインアクションに割当。
-    # フォアグラウンドが Vim/Neovim なら Vim に転送し、そうでなければ herdr ペインを移動する。
-    # (nvim 側マッピングは modules/editors/nvim/plugins.nix、登録は下の activation)
-    # ※ fzf など Ctrl+h/j/k/l を自前で使う TUI では、これがペイン移動に消費されキーが届かない。
-    #   下の HERDR_NAV_PASSTHROUGH_RE で fzf 前面時はそのまま fzf へ転送させている。
+    # pane-nav(github:t0m0h1de/pane-nav)の herdr プラグイン: 直接の Ctrl+h/j/k/l をプラグインアクションに割当。
+    # 前面が Vim/Neovim・fzf ならキーを渡し、そうでなければ herdr のペインを、端なら外側(tmux / Rex)を動かす。
+    # プラグインの登録は modules/shell/pane-nav.nix(programs.pane-nav.herdr.enable)。
     [[keys.command]]
     key = "ctrl+h"
     type = "plugin_action"
-    command = "vim-herdr-navigation.left"
-    description = "navigate left (vim/herdr)"
+    command = "pane-nav.left"
+    description = "navigate left (pane-nav)"
 
     [[keys.command]]
     key = "ctrl+j"
     type = "plugin_action"
-    command = "vim-herdr-navigation.down"
-    description = "navigate down (vim/herdr)"
+    command = "pane-nav.down"
+    description = "navigate down (pane-nav)"
 
     [[keys.command]]
     key = "ctrl+k"
     type = "plugin_action"
-    command = "vim-herdr-navigation.up"
-    description = "navigate up (vim/herdr)"
+    command = "pane-nav.up"
+    description = "navigate up (pane-nav)"
 
     [[keys.command]]
     key = "ctrl+l"
     type = "plugin_action"
-    command = "vim-herdr-navigation.right"
-    description = "navigate right (vim/herdr)"
+    command = "pane-nav.right"
+    description = "navigate right (pane-nav)"
   '';
 
   # セッション再起動後に Claude / Codex の会話を復元するには、Herdr integration が
@@ -416,20 +400,8 @@ in
     run ${pkgs.herdr}/bin/herdr integration install codex
   '';
 
-  # fzf passthrough は上の navigate.sh パッチ(既定 fzf)で担保済み。この env は追加の TUI を
-  # 増やしたい時の上書き用に残す(例: "fzf|lazygit")。設定するとパッチ既定より優先される。
-  # ただしサーバへの env 継承は起動タイミング依存なので、確実性はパッチ側に置いている。
-  home.sessionVariables.HERDR_NAV_PASSTHROUGH_RE = "fzf";
-
-  # vim-herdr-navigation を herdr に登録する(plugins.json)。ソース(と navigate.sh のパッチ)は
-  # overlays/default.nix で Nix ストアに固定している。herdr のプラグイン登録は plugins.json への
-  # 書き込みで宣言的管理が難しいため activation で link する(plugin_root は渡したストアパスを
-  # 参照するので、closure に入り GC 保護される)。
-  # bump やパッチでストアパスが変わるため、毎 switch で一旦 unlink → 現行パスへ
-  # link し直す(link だけだと既存 id が古いストアパスのまま残り、パッチが反映されない)。
-  # herdr サーバ未起動時は失敗し得るので best-effort(|| true)。反映後 `herdr plugin list` で確認。
-  home.activation.herdrLinkNavPlugin = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+  # 以前使っていた vim-herdr-navigation の登録を外す(pane-nav のプラグインに置き換えた)。
+  home.activation.herdrUnlinkOldNavPlugin = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     ${pkgs.herdr}/bin/herdr plugin unlink vim-herdr-navigation > /dev/null 2>&1 || true
-    ${pkgs.herdr}/bin/herdr plugin link "${herdrNavPlugin}" > /dev/null 2>&1 || true
   '';
 }

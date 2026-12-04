@@ -227,6 +227,26 @@
         "type": "github"
       }
     },
+    "pane-nav": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796366401,
+        "narHash": "sha256-MA/x3i1eap4Z4hTWhj0IxBA4J+N1UnLUiWH3vdPrz2Y=",
+        "owner": "t0m0h1de",
+        "repo": "pane-nav",
+        "rev": "2f087464ffe696963b198e2621516f94de9e5be4",
+        "type": "github"
+      },
+      "original": {
+        "owner": "t0m0h1de",
+        "repo": "pane-nav",
+        "type": "github"
+      }
+    },
     "rex": {
       "inputs": {
         "nixpkgs": [
@@ -252,6 +272,7 @@
         "nixpkgs": "nixpkgs_2",
         "nixpkgs-hunk": "nixpkgs-hunk",
         "nixvim": "nixvim",
+        "pane-nav": "pane-nav",
         "rex": "rex"
       }
     },
