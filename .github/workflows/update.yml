@@ -8,6 +8,9 @@ name: Update
 # (その場合 CI は PR 画面から手動で再実行するか、workflow_dispatch で起動する)。
 # auto-merge: main の branch protection に必須 status check が登録されている時だけ有効化する。
 # 保護が無い、または必須 check が空だと `gh pr merge --auto` は CI を待たずに即マージしてしまうため。
+# flake-lock は auto-merge しない: 自分の public repository(nix-zenn-cli、pane-nav)や他人の flake の
+# 新しいコミットを取り込み、次の switch でそのまま手元で動く。どれかの main が乗っ取られても
+# CI は通ってしまうので、差分を人が見てからマージする。
 
 # スケジュール: 対象ごとに曜日をずらし、bump PR の CI(特に同時実行数の少ない macOS ランナー)が
 # 一度に集中しないようにしている。cron は UTC なので、JST では翌日 03:00 になる。
@@ -90,9 +93,9 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: cachix/install-nix-action@v32
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           extra_nix_config: |
             access-tokens = github.com=${{ github.token }}
@@ -130,7 +133,7 @@ jobs:
 
       - name: Create pull request
         id: cpr
-        uses: peter-evans/create-pull-request@v8
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         with:
           token: ${{ secrets.BOT_TOKEN || github.token }}
           branch: update/${{ matrix.name }}
@@ -141,7 +144,7 @@ jobs:
           labels: dependencies
 
       - name: Enable auto-merge
-        if: steps.cpr.outputs.pull-request-number != '' && steps.cpr.outputs.pull-request-operation != 'closed'
+        if: matrix.name != 'flake-lock' && steps.cpr.outputs.pull-request-number != '' && steps.cpr.outputs.pull-request-operation != 'closed'
         env:
           GH_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
           PR: ${{ steps.cpr.outputs.pull-request-number }}
