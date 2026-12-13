@@ -165,19 +165,19 @@ final: prev:
   # テストは切る: nextest で数千件あり、上流のリリースで既に通っている。postPatch の
   # substituteInPlace(--replace-fail)は nixpkgs 版のまま当たるので、置換先がずれたらビルドで気付ける。
   mise = prev.mise.overrideAttrs (old: rec {
-    version = "2026.12.3";
+    version = "2026.12.7";
     # 2026.10.17 で入った libz-ng-sys がビルド時に cmake を呼ぶ(nixpkgs 版はテスト用にしか入れていない)。
     nativeBuildInputs = old.nativeBuildInputs ++ [ final.cmake ];
     src = final.fetchFromGitHub {
       owner = "jdx";
       repo = "mise";
       tag = "v${version}";
-      hash = "sha256-PVfSR70AFm7ZyrmTX+VnDGDzzu0zqd4XDwRaNJco62I=";
+      hash = "sha256-8g2nA7dwUeSMsNieGF4nK7xGkWUr+/W87OS6GUowywE=";
     };
     cargoDeps = final.rustPlatform.fetchCargoVendor {
       inherit src;
       name = "mise-${version}-vendor";
-      hash = "sha256-HJCM7YL5TMX92PaiiTlSa//4O1EhFzgBlWjJ0WomXRQ=";
+      hash = "sha256-8UUc+PhkpYFlM5KDQ6nCePkENkIMVtdsflNq4Btu6rY=";
     };
     doCheck = false;
   });
