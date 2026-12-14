@@ -68,10 +68,22 @@ if [ "${1:-}" = "--list" ]; then
   exit 0
 fi
 
-sel=$(list | fzf --reverse --delimiter=$'\t' --with-nth=1 --nth=1 --prompt 'agent> ' --header 'enter:jump  ctrl-j/k:move' \
-  --bind 'ctrl-j:down,ctrl-k:up') || exit 0
-sid=$(printf '%s' "$sel" | cut -f2)
-bid=$(printf '%s' "$sel" | cut -f4)
-# 切替は最後にまとめて行う(フロートはこのコマンドが終わると閉じる)
-rex do session.select --args "{\"session_id\":\"$sid\"}" >/dev/null 2>&1
-rex focus -s "$sid" -b "$bid" >/dev/null 2>&1
+jump() { # session_id block_id
+  # 切替は最後にまとめて行う(フロートはこのコマンドが終わると閉じる)
+  rex do session.select --args "{\"session_id\":\"$1\"}" >/dev/null 2>&1
+  rex focus -s "$1" -b "$2" >/dev/null 2>&1
+}
+
+if [ "${1:-}" = "--jump" ]; then
+  jump "$2" "$3"
+  exit 0
+fi
+
+# fzf を exec で前面のプロセスにする。Rex の pane-nav は前面のプロセス名が fzf のときだけ
+# ctrl+h/j/k/l をそのまま渡す(bash のままだと Rex のペイン移動に取られる)。
+# 選んだあとの切替は become で --jump に置き換えて行う(fzf の終了を待たずに済む)。
+self=$(printf '%q' "$0")
+exec fzf --reverse --delimiter=$'\t' --with-nth=1 --nth=1 --prompt 'agent> ' \
+  --header 'enter:jump  ctrl-j/k:move' \
+  --bind 'ctrl-j:down,ctrl-k:up' \
+  --bind "enter:become($self --jump {2} {4})" < <(list)
