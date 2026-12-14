@@ -83,6 +83,8 @@ in
     for key, dir in pairs({ h = "left", j = "down", k = "up", l = "right" }) do
       p("shift+" .. key, "pane.resize", { amount = 5, direction = dir })
       rex.bind("repeat/shift+" .. key, "pane.resize", { amount = 5, direction = dir })
+      -- herdr の resize_mode(prefix+r のあと h/j/k/l)と同じく、shift 無しでも動かせる
+      rex.bind("repeat/" .. key, "pane.resize", { amount = 5, direction = dir })
     end
   '';
 
