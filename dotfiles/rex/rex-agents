@@ -5,7 +5,7 @@
 #   rex-agents                   fzf で選んで、そのセッション・ブロックへ飛ぶ(prefix+a のフロートから呼ぶ)
 #   rex-agents --from BLOCK      呼び出し元のブロック。一覧から除き、直近の訪問先として覚える
 #   rex-agents --list            一覧だけ TSV で出す: 表示行 \t session_id \t window_id \t block_id
-#   rex-agents --jump SID BID    指定のブロックへ飛ぶ(fzf の enter から呼ばれる)
+#   rex-agents --jump SID WID BID  指定のタブ・ブロックへ飛ぶ(fzf の enter から呼ばれる)
 #
 # エージェントの判定:
 #   1. プログラムが OSC 7501 で報告した状態を `rex block call program_status` で読む
@@ -91,11 +91,13 @@ list() { # [除外するブロック]
     | cut -f3-
 }
 
-jump() { # session_id block_id
-  mru_push "$2"
-  # 切替は最後にまとめて行う(フロートはこのコマンドが終わると閉じる)
-  rex do session.select --args "{\"session_id\":\"$1\"}" >/dev/null 2>&1
-  rex focus -s "$1" "$2" >/dev/null 2>&1
+jump() { # session_id window_id block_id
+  mru_push "$3"
+  # 先にサーバー側で、そのタブとブロックにフォーカスを移す。
+  rex focus -s "$1" "$3" >/dev/null 2>&1
+  # 次にアプリの表示を切り替える。window_id を渡さないと、アプリはそのセッションで前に見ていた
+  # タブを開く(サーバー側のアクティブなタブには追従しない)。最後に行う(フロートはこの後に閉じる)。
+  rex do session.select --args "{\"session_id\":\"$1\",\"window_id\":\"$2\"}" >/dev/null 2>&1
 }
 
 from=""
@@ -103,7 +105,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --from) from="${2:-}"; shift 2 ;;
     --list) list "$from"; exit 0 ;;
-    --jump) jump "${2:-}" "${3:-}"; exit 0 ;;
+    --jump) jump "${2:-}" "${3:-}" "${4:-}"; exit 0 ;;
     *) shift ;;
   esac
 done
@@ -118,4 +120,4 @@ self=$(printf '%q' "$0")
 exec fzf --reverse --delimiter=$'\t' --with-nth=1 --nth=1 --prompt 'agent> ' \
   --header 'enter:jump  ctrl-j/k:move' \
   --bind 'ctrl-j:down,ctrl-k:up' \
-  --bind "enter:become($self --jump {2} {4})" < <(list "$from")
+  --bind "enter:become($self --jump {2} {3} {4})" < <(list "$from")
