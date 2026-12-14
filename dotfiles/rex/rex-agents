@@ -1,14 +1,22 @@
 #!/usr/bin/env bash
-# rex-agents: Rex の全セッションから、状態を報告しているエージェント(Claude Code など)を一覧して飛ぶ。
+# rex-agents: Rex の全セッションから、エージェント(Claude Code など)を一覧して飛ぶ。
 # herdr の Agents ピッカー(prefix+a)の代わり。Rex にはサイドバーが無いので自前で作る。
 #
-#   rex-agents           fzf で選んで、そのセッション・ブロックへ飛ぶ(prefix+a のフロートから呼ぶ)
-#   rex-agents --list    一覧だけ TSV で出す: 表示行 \t session_id \t window_id \t block_id
+#   rex-agents                   fzf で選んで、そのセッション・ブロックへ飛ぶ(prefix+a のフロートから呼ぶ)
+#   rex-agents --from BLOCK      呼び出し元のブロック。一覧から除き、直近の訪問先として覚える
+#   rex-agents --list            一覧だけ TSV で出す: 表示行 \t session_id \t window_id \t block_id
+#   rex-agents --jump SID BID    指定のブロックへ飛ぶ(fzf の enter から呼ばれる)
 #
-# 状態はプログラムが OSC 7501 で報告したものを `rex block call program_status` で読む
-# (working / blocked / done / idle / error)。blocked と error と done を上に並べる。
+# エージェントの判定:
+#   1. プログラムが OSC 7501 で報告した状態を `rex block call program_status` で読む
+#      (working / blocked / done / idle / error)。
+#   2. まだ報告していない Claude Code(再開した直後など)は、前面のプロセスが claude なら
+#      状態不明(⚪)として出す。
+# 並び: 直近に訪れた順(MRU)が先。まだ訪れていないものは、blocked・error・done・working・idle の順。
 # 画面の切替(session.select)は Rex.app の Remote Control が有効なときだけ効く(modules/shell/rex.nix)。
 set -u
+
+mru="${XDG_CACHE_HOME:-$HOME/.cache}/rex-agents/mru"
 
 icon() {
   case "$1" in
@@ -26,26 +34,42 @@ rank() {
   esac
 }
 
-# 1 つの block の状態を読んで、状態を報告している(=エージェントの)ものだけ 1 行を書き出す。
+# 訪問したブロックを MRU の先頭へ積む(最大 200 件)。
+mru_push() { # block_id
+  [ -n "$1" ] || return 0
+  mkdir -p "$(dirname "$mru")"
+  touch "$mru"
+  { printf '%s\n' "$1"; grep -vxF "$1" "$mru"; } | head -n 200 >"$mru.tmp"
+  mv "$mru.tmp" "$mru"
+}
+
+# 1 つの block を調べて、エージェントなら 1 行を書き出す(エージェントでなければ何も書かない)。
 one_block() { # session_id session_label window_id window_label block_id out
   local sid="$1" slabel="$2" wid="$3" wlabel="$4" bid="$5" out="$6"
-  local st rec state app msg cwd
-  st=$(rex block call -s "$sid" -b "$bid" program_status 2>/dev/null) || return 0
+  local st rec proc state="" app="" msg="" cwd
+  proc=$(rex block call -s "$sid" -b "$bid" process 2>/dev/null) || return 0
+  st=$(rex block call -s "$sid" -b "$bid" program_status 2>/dev/null)
   # id の無い root の記録を優先し、無ければ先頭の記録を使う
-  rec=$(printf '%s' "$st" | jq -c '[.records[]?] | (map(select(.id == null))[0] // .[0]) // empty')
-  [ -n "$rec" ] || return 0
-  state=$(printf '%s' "$rec" | jq -r '.state // empty')
-  [ -n "$state" ] || return 0
-  app=$(printf '%s' "$rec" | jq -r '.app // ""')
-  msg=$(printf '%s' "$rec" | jq -r '.msg // ""')
-  cwd=$(rex block call -s "$sid" -b "$bid" process 2>/dev/null | jq -r '.foreground.cwd // ""' | awk -F/ '{print $NF}')
+  rec=$(printf '%s' "$st" | jq -c '[.records[]?] | (map(select(.id == null))[0] // .[0]) // empty' 2>/dev/null)
+  if [ -n "$rec" ]; then
+    state=$(printf '%s' "$rec" | jq -r '.state // empty')
+    app=$(printf '%s' "$rec" | jq -r '.app // ""')
+    msg=$(printf '%s' "$rec" | jq -r '.msg // ""')
+  fi
+  if [ -z "$state" ]; then
+    # 状態をまだ報告していない: 前面のプロセスが claude なら、状態不明のエージェントとして出す。
+    printf '%s' "$proc" | jq -e '[.foreground.name, .foreground.argv0, .foreground.path] | map(. // "") | join(" ") | test("claude"; "i")' >/dev/null 2>&1 || return 0
+    state="unknown"
+    app="claude-code"
+  fi
+  cwd=$(printf '%s' "$proc" | jq -r '.foreground.cwd // ""' | awk -F/ '{print $NF}')
   printf '%s\t%s %s · %s · %s · %s %s\t%s\t%s\t%s\n' \
     "$(rank "$state")" "$(icon "$state")" "$wlabel" "$slabel" "$app" "$cwd" "${msg:+· ${msg:0:40}}" \
     "$sid" "$wid" "$bid" >"$out"
 }
 
-list() {
-  local tmp n sid slabel inspect blocks bid wid wlabel
+list() { # [除外するブロック]
+  local exclude="${1:-}" tmp n sid slabel inspect blocks bid wid wlabel
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' RETURN
   n=0
@@ -59,25 +83,37 @@ list() {
     done < <(printf '%s' "$blocks" | jq -r '.blocks[]? | [.block_id, .window_id] | @tsv')
   done < <(rex ls --json | jq -r '.sessions[] | [.session_id, (.label // "(no label)")] | @tsv')
   wait
-  # 状態の優先度 → 表示行の順。先頭の rank 列は出力から外す。
-  cat "$tmp"/* 2>/dev/null | sort -t$'\t' -k1,1n -k2,2 | cut -f2-
+  # 行の列: rank, 表示, session_id, window_id, block_id。
+  # MRU の位置を先頭に付けて(無ければ最後)、MRU → 状態の優先度 → 表示行の順に並べる。
+  # 現存しないブロックは出力に出ないので、MRU ファイルは次の push のたびに刈り込まれる。
+  touch "$mru" 2>/dev/null || true
+  cat "$tmp"/* 2>/dev/null \
+    | awk -F'\t' -v OFS='\t' -v f="$mru" -v ex="$exclude" '
+        BEGIN { while ((getline l < f) > 0) idx[l] = ++n }
+        $5 != ex { print (($5 in idx) ? idx[$5] : 1000000), $0 }' \
+    | sort -t$'\t' -k1,1n -k2,2n -k3,3 \
+    | cut -f3-
 }
 
-if [ "${1:-}" = "--list" ]; then
-  list
-  exit 0
-fi
-
 jump() { # session_id block_id
+  mru_push "$2"
   # 切替は最後にまとめて行う(フロートはこのコマンドが終わると閉じる)
   rex do session.select --args "{\"session_id\":\"$1\"}" >/dev/null 2>&1
   rex focus -s "$1" -b "$2" >/dev/null 2>&1
 }
 
-if [ "${1:-}" = "--jump" ]; then
-  jump "$2" "$3"
-  exit 0
-fi
+from=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --from) from="${2:-}"; shift 2 ;;
+    --list) list "$from"; exit 0 ;;
+    --jump) jump "${2:-}" "${3:-}"; exit 0 ;;
+    *) shift ;;
+  esac
+done
+
+# 呼び出し元(今いる所)を直近の訪問先として覚える。次に開いたとき、そこへ戻れるように先頭に来る。
+mru_push "$from"
 
 # fzf を exec で前面のプロセスにする。Rex の pane-nav は前面のプロセス名が fzf のときだけ
 # ctrl+h/j/k/l をそのまま渡す(bash のままだと Rex のペイン移動に取られる)。
@@ -86,4 +122,4 @@ self=$(printf '%q' "$0")
 exec fzf --reverse --delimiter=$'\t' --with-nth=1 --nth=1 --prompt 'agent> ' \
   --header 'enter:jump  ctrl-j/k:move' \
   --bind 'ctrl-j:down,ctrl-k:up' \
-  --bind "enter:become($self --jump {2} {4})" < <(list)
+  --bind "enter:become($self --jump {2} {4})" < <(list "$from")

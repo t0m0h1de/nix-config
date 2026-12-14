@@ -67,7 +67,8 @@ in
         layout = { block = {
           flavor = "com.superlogical.terminal.shell",
           label = "agents",
-          options = { command = { "${rexAgents}/bin/rex-agents" } },
+          -- --from は今いるブロック。一覧から除き、直近の訪問先として覚える(戻る先が一番上に来る)。
+          options = { command = { "${rexAgents}/bin/rex-agents", "--from", ctx.block_id or "" } },
         } },
       }
       return true
