@@ -12,7 +12,8 @@
 #      (working / blocked / done / idle / error)。
 #   2. まだ報告していない Claude Code(再開した直後など)は、前面のプロセスが claude なら
 #      状態不明(⚪)として出す。
-# 並び: 直近に訪れた順(MRU)が先。まだ訪れていないものは、blocked・error・done・working・idle の順。
+# 並び: 直近に訪れた順(MRU)が先。まだ訪れていないものは Rex 上の並び(セッション順 → タブ順)。
+# 状態では並べ替えない(状態が変わるたびに順番が入れ替わると探しにくいため。状態はアイコンで見る)。
 # 画面の切替(session.select)は Rex.app の Remote Control が有効なときだけ効く(modules/shell/rex.nix)。
 set -u
 
@@ -28,11 +29,6 @@ icon() {
     *) printf '⚪' ;;
   esac
 }
-rank() {
-  case "$1" in
-    blocked) echo 0 ;; error) echo 1 ;; done) echo 2 ;; working) echo 3 ;; idle) echo 4 ;; *) echo 5 ;;
-  esac
-}
 
 # 訪問したブロックを MRU の先頭へ積む(最大 200 件)。
 mru_push() { # block_id
@@ -44,8 +40,8 @@ mru_push() { # block_id
 }
 
 # 1 つの block を調べて、エージェントなら 1 行を書き出す(エージェントでなければ何も書かない)。
-one_block() { # session_id session_label window_id window_label block_id out
-  local sid="$1" slabel="$2" wid="$3" wlabel="$4" bid="$5" out="$6"
+one_block() { # session_id session_label window_id window_label block_id out ordinal
+  local sid="$1" slabel="$2" wid="$3" wlabel="$4" bid="$5" out="$6" ord="$7"
   local st rec proc state="" app="" msg="" cwd
   proc=$(rex block call -s "$sid" -b "$bid" process 2>/dev/null) || return 0
   st=$(rex block call -s "$sid" -b "$bid" program_status 2>/dev/null)
@@ -64,7 +60,7 @@ one_block() { # session_id session_label window_id window_label block_id out
   fi
   cwd=$(printf '%s' "$proc" | jq -r '.foreground.cwd // ""' | awk -F/ '{print $NF}')
   printf '%s\t%s %s · %s · %s · %s %s\t%s\t%s\t%s\n' \
-    "$(rank "$state")" "$(icon "$state")" "$wlabel" "$slabel" "$app" "$cwd" "${msg:+· ${msg:0:40}}" \
+    "$ord" "$(icon "$state")" "$wlabel" "$slabel" "$app" "$cwd" "${msg:+· ${msg:0:40}}" \
     "$sid" "$wid" "$bid" >"$out"
 }
 
@@ -79,19 +75,19 @@ list() { # [除外するブロック]
     while IFS=$'\t' read -r bid wid; do
       wlabel=$(printf '%s' "$inspect" | jq -r --arg w "$wid" '.windows[]? | select(.window_id == $w) | .label // ""')
       n=$((n + 1))
-      one_block "$sid" "$slabel" "$wid" "$wlabel" "$bid" "$tmp/$n" &
+      one_block "$sid" "$slabel" "$wid" "$wlabel" "$bid" "$tmp/$n" "$(printf "%06d" "$n")" &
     done < <(printf '%s' "$blocks" | jq -r '.blocks[]? | [.block_id, .window_id] | @tsv')
   done < <(rex ls --json | jq -r '.sessions[] | [.session_id, (.label // "(no label)")] | @tsv')
   wait
-  # 行の列: rank, 表示, session_id, window_id, block_id。
-  # MRU の位置を先頭に付けて(無ければ最後)、MRU → 状態の優先度 → 表示行の順に並べる。
+  # 行の列: 通し番号(Rex 上の並び), 表示, session_id, window_id, block_id。
+  # MRU の位置を先頭に付けて(無ければ最後)、MRU → 通し番号の順に並べる。
   # 現存しないブロックは出力に出ないので、MRU ファイルは次の push のたびに刈り込まれる。
   touch "$mru" 2>/dev/null || true
   cat "$tmp"/* 2>/dev/null \
     | awk -F'\t' -v OFS='\t' -v f="$mru" -v ex="$exclude" '
         BEGIN { while ((getline l < f) > 0) idx[l] = ++n }
         $5 != ex { print (($5 in idx) ? idx[$5] : 1000000), $0 }' \
-    | sort -t$'\t' -k1,1n -k2,2n -k3,3 \
+    | sort -t"$(printf "\t")" -k1,1n -k2,2 \
     | cut -f3-
 }
 
@@ -99,7 +95,7 @@ jump() { # session_id block_id
   mru_push "$2"
   # 切替は最後にまとめて行う(フロートはこのコマンドが終わると閉じる)
   rex do session.select --args "{\"session_id\":\"$1\"}" >/dev/null 2>&1
-  rex focus -s "$1" -b "$2" >/dev/null 2>&1
+  rex focus -s "$1" "$2" >/dev/null 2>&1
 }
 
 from=""
