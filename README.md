@@ -187,7 +187,7 @@ disk-cleanup -y caches   # キャッシュだけ消す
 
 ### エージェントの一覧（rex-agents）
 
-Rex の `prefix+a`（`cmd+b` → `a`）で、全セッションの Claude Code などのエージェントを状態付き（🔴 blocked・🟡 working・🔵 done・🟢 idle・⚪ 不明）でフロートに一覧し、選ぶとそのタブへ飛ぶ。並びは直近に訪れた順、まだ訪れていないものは Rex 上の並び。`ctrl-j/k` で上下に動く。本体は `dotfiles/rex/rex-agents`。
+Rex の `prefix+a`（`cmd+b` → `a`）で、全セッションの Claude Code などのエージェントを状態付き（🔴 blocked・🟡 working・🔵 done・🟢 idle）でフロートに一覧し、選ぶとそのタブへ飛ぶ。並びは直近に訪れた順、まだ訪れていないものは Rex 上の並び。`ctrl-j/k` で上下に動く。本体は `dotfiles/rex/rex-agents`。
 
 ### ペインの移動（pane-nav）
 

@@ -11,7 +11,8 @@
 #   1. プログラムが OSC 7501 で報告した状態を `rex block call program_status` で読む
 #      (working / blocked / done / idle / error)。
 #   2. まだ報告していない Claude Code(再開した直後など)は、前面のプロセスが claude なら
-#      状態不明(⚪)として出す。
+#      入力待ち(🟢 idle)として出す。Claude Code は作業を始めると working、終えると done を報告するので、
+#      報告が無いのは起動してから何もしていない(入力を待っている)ということ。
 # 並び: 直近に訪れた順(MRU)が先。まだ訪れていないものは Rex 上の並び(セッション順 → タブ順)。
 # 状態では並べ替えない(状態が変わるたびに順番が入れ替わると探しにくいため。状態はアイコンで見る)。
 # 画面の切替(session.select)は Rex.app の Remote Control が有効なときだけ効く(modules/shell/rex.nix)。
@@ -53,9 +54,9 @@ one_block() { # session_id session_label window_id window_label block_id out ord
     msg=$(printf '%s' "$rec" | jq -r '.msg // ""')
   fi
   if [ -z "$state" ]; then
-    # 状態をまだ報告していない: 前面のプロセスが claude なら、状態不明のエージェントとして出す。
+    # 状態をまだ報告していない: 前面のプロセスが claude なら、入力待ち(idle)のエージェントとして出す。
     printf '%s' "$proc" | jq -e '[.foreground.name, .foreground.argv0, .foreground.path] | map(. // "") | join(" ") | test("claude"; "i")' >/dev/null 2>&1 || return 0
-    state="unknown"
+    state="idle"
     app="claude-code"
   fi
   cwd=$(printf '%s' "$proc" | jq -r '.foreground.cwd // ""' | awk -F/ '{print $NF}')
