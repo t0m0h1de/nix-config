@@ -5,6 +5,8 @@ let
   # rex はアプリ同梱のものを PATH から使う(REX_BIN_DIR。下の zsh 初期化を参照)。
   rexAgents = pkgs.writeShellScriptBin "rex-agents" ''
     export PATH=${lib.makeBinPath [ pkgs.jq pkgs.fzf pkgs.coreutils ]}:$PATH
+    # rex はアプリ同梱のもの。対話シェルの設定を読まない場面(フロート)でも見つかるようにする。
+    if [ -n "''${REX_BIN_DIR:-}" ]; then export PATH="$REX_BIN_DIR:$PATH"; fi
     ${builtins.readFile ../../dotfiles/rex/rex-agents}
   '';
 in
@@ -55,7 +57,8 @@ in
     p("shift+g", "client.settings")
 
     -- herdr の Agents ピッカー(prefix+a)の代わり。全セッションのエージェントを状態付きで一覧して飛ぶ。
-    -- フロートの層に fzf を開く(rex-agents。終わると層は閉じる)。シェルの初期化を通すので PATH が通る。
+    -- フロートの層に fzf を開く(rex-agents。終わると層は閉じる)。コマンドは対話シェルの設定(.zshrc)を
+    -- 読まないので PATH に ~/.nix-profile/bin が無い。そのため Nix のストアパスで直接呼ぶ。
     rex.bind("cmd+b>a", function(ctx, ev)
       rex.session.new_layer{
         session_id = ctx.session_id,
@@ -64,7 +67,7 @@ in
         layout = { block = {
           flavor = "com.superlogical.terminal.shell",
           label = "agents",
-          options = { command = { "rex-agents" } },
+          options = { command = { "${rexAgents}/bin/rex-agents" } },
         } },
       }
       return true
