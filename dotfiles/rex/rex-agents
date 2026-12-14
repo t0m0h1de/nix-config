@@ -68,7 +68,8 @@ if [ "${1:-}" = "--list" ]; then
   exit 0
 fi
 
-sel=$(list | fzf --reverse --delimiter=$'\t' --with-nth=1 --nth=1 --prompt 'agent> ' --header 'enter:jump') || exit 0
+sel=$(list | fzf --reverse --delimiter=$'\t' --with-nth=1 --nth=1 --prompt 'agent> ' --header 'enter:jump  ctrl-j/k:move' \
+  --bind 'ctrl-j:down,ctrl-k:up') || exit 0
 sid=$(printf '%s' "$sel" | cut -f2)
 bid=$(printf '%s' "$sel" | cut -f4)
 # 切替は最後にまとめて行う(フロートはこのコマンドが終わると閉じる)
