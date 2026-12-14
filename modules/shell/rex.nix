@@ -1,5 +1,17 @@
-{ lib, pkgs, ... }:
+{ config, lib, pkgs, ... }:
 let
+  # rex-seen: タブを「いつ見たか」を記録する常駐の見張り(dotfiles/rex/rex-seen.lua)。rex-agents の既読に使う。
+  # rex.on は init.lua では動かない(設定ファイルにはイベントが来ない)ので、`rex do --all` で常駐させる。
+  # rex はアプリ同梱のもの(サーバーと版が揃う)を使い、無ければ Nix の rex。サーバーは起動しない
+  # (--autostart=false。アプリを閉じている間は接続できずに終わり、launchd が間を空けて起動し直す)。
+  rexSeen = pkgs.writeShellScript "rex-seen" ''
+    rex="$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
+    [ -x "$rex" ] || rex=${config.programs.rex.package}/bin/rex
+    seen="''${XDG_CACHE_HOME:-$HOME/.cache}/rex-agents/seen"
+    mkdir -p "$(dirname "$seen")"
+    exec "$rex" --autostart=false do ${../../dotfiles/rex/rex-seen.lua} --all path="$seen"
+  '';
+
   # herdr の Agents ピッカー(prefix+a)の代わり。Rex にはサイドバーが無いので、全セッションの
   # 「状態を報告しているエージェント」を fzf で一覧して飛ぶ。本体は dotfiles/rex/rex-agents。
   # rex はアプリ同梱のものを PATH から使う(REX_BIN_DIR。下の zsh 初期化を参照)。
@@ -67,8 +79,10 @@ in
         layout = { block = {
           flavor = "com.superlogical.terminal.shell",
           label = "agents",
-          -- --from は今いるブロック。一覧から除き、直近の訪問先として覚える(戻る先が一番上に来る)。
-          options = { command = { "${rexAgents}/bin/rex-agents", "--from", ctx.block_id or "" } },
+          -- --from / --session は今いるブロックとセッション。一覧から除き、直近の訪問先・既読として覚える。
+          options = { command = {
+            "${rexAgents}/bin/rex-agents", "--from", ctx.block_id or "", "--session", ctx.session_id or "",
+          } },
         } },
       }
       return true
@@ -94,6 +108,20 @@ in
   # 秘書や rws(dotfiles/zshrc)が画面の切替に使う。他のキーはアプリ自身が書くので触らない。
   targets.darwin.defaults = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
     "com.superlogical.rex"."rex.client.remoteControl" = true;
+  };
+
+  # rex-seen を常駐させる。止まったら launchd が起動し直す(アプリの更新や終了でサーバーとの接続が切れたとき)。
+  # アプリを閉じている間に起動し直しを繰り返さないよう、間を 30 秒空ける。
+  launchd.agents.rex-seen = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
+    enable = true;
+    config = {
+      ProgramArguments = [ "${rexSeen}" ];
+      RunAtLoad = true;
+      KeepAlive = true;
+      ThrottleInterval = 30;
+      StandardOutPath = "${config.home.homeDirectory}/Library/Logs/rex-seen.log";
+      StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/rex-seen.log";
+    };
   };
 
   # Rex のターミナルは、アプリ同梱の rex があるディレクトリを REX_BIN_DIR に入れて PATH の先頭に置くが、

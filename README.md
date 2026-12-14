@@ -189,6 +189,8 @@ disk-cleanup -y caches   # キャッシュだけ消す
 
 Rex の `prefix+a`（`cmd+b` → `a`）で、全セッションの Claude Code などのエージェントを状態付き（🔴 blocked・🟡 working・🔵 done・🟢 idle）でフロートに一覧し、選ぶとそのタブへ飛ぶ。並びは直近に訪れた順、まだ訪れていないものは Rex 上の並び。`ctrl-j/k` で上下に動く。本体は `dotfiles/rex/rex-agents`。
 
+🔵 done は未読の意味で、終わったあとにそのタブを開くと 🟢 になる（herdr と同じ）。タブを開いたことは、常駐の見張り `rex-seen`（launchd、`dotfiles/rex/rex-seen.lua`）がタブの切り替えのたびに `~/.cache/rex-agents/seen` に記録する。ログは `~/Library/Logs/rex-seen.log`。アプリでセッションだけを切り替え、前から開いていたタブを見た場合は記録されない（Rex がそのイベントを出さないため）。そのタブで一覧を開けば既読になる。
+
 ### ペインの移動（pane-nav）
 
 Ctrl+h/j/k/l で、Rex・tmux のペインと Neovim の split をまたいで移動する（自作の [pane-nav](https://github.com/t0m0h1de/pane-nav) を flake の入力で使う）。入れ子（Rex の中の tmux、tmux の中の nvim など）でも、まず一番内側が動き、その層の端まで来たら外側の層のペインへ移る。プレフィックスは層ごとに分けている（Rex `cmd+b`、tmux `ctrl+b`）。設定は `modules/shell/pane-nav.nix`。手元の pane-nav の変更を試すときは `nh home switch -c work . -- --override-input pane-nav path:../pane-nav`。

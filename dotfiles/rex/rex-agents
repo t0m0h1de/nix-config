@@ -3,22 +3,48 @@
 # herdr の Agents ピッカー(prefix+a)の代わり。Rex にはサイドバーが無いので自前で作る。
 #
 #   rex-agents                   fzf で選んで、そのセッション・ブロックへ飛ぶ(prefix+a のフロートから呼ぶ)
-#   rex-agents --from BLOCK      呼び出し元のブロック。一覧から除き、直近の訪問先として覚える
+#   rex-agents --from BLOCK --session SID
+#                                呼び出し元のブロックとセッション。一覧から除き、直近の訪問先・既読として覚える
 #   rex-agents --list            一覧だけ TSV で出す: 表示行 \t session_id \t window_id \t block_id
 #   rex-agents --jump SID WID BID  指定のタブ・ブロックへ飛ぶ(fzf の enter から呼ばれる)
 #
 # エージェントの判定:
 #   1. プログラムが OSC 7501 で報告した状態を `rex block call program_status` で読む
 #      (working / blocked / done / idle / error)。
-#   2. まだ報告していない Claude Code(再開した直後など)は、前面のプロセスが claude なら
-#      入力待ち(🟢 idle)として出す。Claude Code は作業を始めると working、終えると done を報告するので、
-#      報告が無いのは起動してから何もしていない(入力を待っている)ということ。
+#   2. 報告の無い Claude Code(報告しない古い版など)は、前面のプロセスが claude なら
+#      入力待ち(🟢 idle)として出す。
+# 既読(herdr と同じく、done のタブを開くと idle になる):
+#   done の報告(updated_at)が、そのタブを最後に見た時刻より新しければ 🔵(未読)、そうでなければ 🟢。
+#   見た時刻は ~/.cache/rex-agents/seen に「window_id \t 時刻」で積む。書くのは、常駐の見張り
+#   (dotfiles/rex/rex-seen.lua。タブが切り替わるたび)と、この一覧(開いた場所と飛んだ先)。
 # 並び: 直近に訪れた順(MRU)が先。まだ訪れていないものは Rex 上の並び(セッション順 → タブ順)。
 # 状態では並べ替えない(状態が変わるたびに順番が入れ替わると探しにくいため。状態はアイコンで見る)。
 # 画面の切替(session.select)は Rex.app の Remote Control が有効なときだけ効く(modules/shell/rex.nix)。
 set -u
 
 mru="${XDG_CACHE_HOME:-$HOME/.cache}/rex-agents/mru"
+seen="${XDG_CACHE_HOME:-$HOME/.cache}/rex-agents/seen"
+
+# タブを見たことを記録する(rex-seen.lua と同じ形式。時刻は updated_at の先頭 19 文字と比べられる形)。
+seen_mark() { # window_id
+  [ -n "$1" ] || return 0
+  mkdir -p "$(dirname "$seen")"
+  printf '%s\t%s\n' "$1" "$(date +%Y-%m-%dT%H:%M:%S)" >>"$seen"
+}
+
+# 記録が増えすぎたら、タブごとに最後の 1 行だけに縮める。
+seen_compact() {
+  [ -f "$seen" ] || return 0
+  [ "$(wc -l <"$seen")" -gt 5000 ] || return 0
+  awk -F'\t' '{ last[$1] = $2 } END { for (w in last) print w "\t" last[w] }' "$seen" >"$seen.tmp" \
+    && mv "$seen.tmp" "$seen"
+}
+
+# そのタブを最後に見た時刻(無ければ空)。
+seen_time() { # window_id
+  [ -f "$seen" ] || return 0
+  awk -F'\t' -v w="$1" '$1 == w && $2 > t { t = $2 } END { print t }' "$seen"
+}
 
 icon() {
   case "$1" in
@@ -58,6 +84,16 @@ one_block() { # session_id session_label window_id window_label block_id out ord
     printf '%s' "$proc" | jq -e '[.foreground.name, .foreground.argv0, .foreground.path] | map(. // "") | join(" ") | test("claude"; "i")' >/dev/null 2>&1 || return 0
     state="idle"
     app="claude-code"
+  fi
+  # done は、終わってからそのタブを見ていれば既読(idle)にする。
+  if [ "$state" = done ]; then
+    local updated seen_at
+    updated=$(printf '%s' "$rec" | jq -r '.updated_at // "" | .[0:19]')
+    seen_at=$(seen_time "$wid")
+    # 時刻はどちらも YYYY-MM-DDTHH:MM:SS のローカル時刻なので、文字列のまま比べられる。
+    if [ -n "$seen_at" ] && [ -n "$updated" ] && [[ ! "$seen_at" < "$updated" ]]; then
+      state="idle"
+    fi
   fi
   cwd=$(printf '%s' "$proc" | jq -r '.foreground.cwd // ""' | awk -F/ '{print $NF}')
   # タブに名前を付けていない(Rex の既定の「Window 1a2b3c4d」のまま)なら、端末のタイトルを出す。
@@ -100,6 +136,7 @@ list() { # [除外するブロック]
 
 jump() { # session_id window_id block_id
   mru_push "$3"
+  seen_mark "$2"
   # 先にサーバー側で、そのタブとブロックにフォーカスを移す。
   rex focus -s "$1" "$3" >/dev/null 2>&1
   # 次にアプリの表示を切り替える。window_id を渡さないと、アプリはそのセッションで前に見ていた
@@ -107,10 +144,11 @@ jump() { # session_id window_id block_id
   rex do session.select --args "{\"session_id\":\"$1\",\"window_id\":\"$2\"}" >/dev/null 2>&1
 }
 
-from=""
+from="" from_session=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --from) from="${2:-}"; shift 2 ;;
+    --session) from_session="${2:-}"; shift 2 ;;
     --list) list "$from"; exit 0 ;;
     --jump) jump "${2:-}" "${3:-}" "${4:-}"; exit 0 ;;
     *) shift ;;
@@ -118,7 +156,12 @@ while [ $# -gt 0 ]; do
 done
 
 # 呼び出し元(今いる所)を直近の訪問先として覚える。次に開いたとき、そこへ戻れるように先頭に来る。
+# 今いるタブは見ているので、既読にする。
 mru_push "$from"
+if [ -n "$from" ] && [ -n "$from_session" ]; then
+  seen_mark "$(rex block inspect -s "$from_session" "$from" --json 2>/dev/null | jq -r '.block.window_id // empty')"
+fi
+seen_compact
 
 # fzf を exec で前面のプロセスにする。Rex の pane-nav は前面のプロセス名が fzf のときだけ
 # ctrl+h/j/k/l をそのまま渡す(bash のままだと Rex のペイン移動に取られる)。
