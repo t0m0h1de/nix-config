@@ -20,8 +20,8 @@ in
   programs.rex.enable = true;
 
   # キー割り当て(~/.config/rex/init.lua。サーバーが読むので、変えたら `rex config reload`)。
-  # prefix は cmd+b。tmux(ctrl+b)・herdr(ctrl+g)を Rex の中で動かしても、Cmd はターミナルに
-  # 届かないキーなので取り合わない。prefix の後に打つ文字は herdr(modules/shell/herdr.nix)に揃える。
+  # prefix は cmd+b。tmux(ctrl+b)を Rex の中で動かしても、Cmd はターミナルに届かないキーなので
+  # 取り合わない。prefix の後に打つ文字は tmux(と以前使っていた herdr)に揃える。
   # Rex の既定(cmd+t / cmd+d / cmd+k など)はそのまま残る。
   programs.rex.config = ''
     local function p(key, action, args)

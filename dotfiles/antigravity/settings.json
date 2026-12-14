@@ -258,7 +258,6 @@
       "command(markitdown)",
       "command(sf)",
       "command(dbt)",
-      "command(herdr)",
       "command(gwq)",
       "command(sbt)",
       "command(scalafmt)",

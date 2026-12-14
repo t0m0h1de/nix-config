@@ -252,7 +252,7 @@
         },
       })
 
-      -- pane-nav: C-hjkl で split を移動し、レイアウトの端では外側(herdr / tmux / Rex)のペインを動かす。
+      -- pane-nav: C-hjkl で split を移動し、レイアウトの端では外側(tmux / Rex)のペインを動かす。
       require("pane-nav").setup({ cmd = "${config.programs.pane-nav.package}/bin/pane-nav" })
     '';
   };

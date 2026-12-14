@@ -185,13 +185,13 @@ disk-cleanup -y caches   # キャッシュだけ消す
 古い世代の GC は `nh clean` が毎週自動で行う。macOS では、起動したことのある `.app` をストアから消せずに GC が止まることがある
 （`com.apple.macl` が付き、フルディスクアクセスの無い nix-daemon は消せない）。`disk-cleanup -y nix` はそのとき退避の手順を表示する。
 
-### herdr のペインの掃除（herdr-gc）
+### エージェントの一覧（rex-agents）
 
-`herdr-gc` は、herdr のペインを一覧から選んで、まとめて閉じる。作業していたディレクトリが消えたペイン（✗）・シェルだけのペインを上に並べ、fzf で選ぶ（Tab で複数、Enter で決める）。右にはそのペインの今の画面が出る。閉じる前にもう一度確かめる。打ったペイン自身は候補に出さない。
+Rex の `prefix+a`（`cmd+b` → `a`）で、全セッションの Claude Code などのエージェントを状態付き（🔴 blocked・🟡 working・🔵 done・🟢 idle・⚪ 不明）でフロートに一覧し、選ぶとそのタブへ飛ぶ。並びは直近に訪れた順、まだ訪れていないものは Rex 上の並び。`ctrl-j/k` で上下に動く。本体は `dotfiles/rex/rex-agents`。
 
 ### ペインの移動（pane-nav）
 
-Ctrl+h/j/k/l で、Rex・herdr・tmux のペインと Neovim の split をまたいで移動する（自作の [pane-nav](https://github.com/t0m0h1de/pane-nav) を flake の入力で使う）。入れ子（Rex の中の herdr、tmux の中の nvim など）でも、まず一番内側が動き、その層の端まで来たら外側の層のペインへ移る。プレフィックスは層ごとに分けている（Rex `cmd+b`、herdr `ctrl+g`、tmux `ctrl+b`）。設定は `modules/shell/pane-nav.nix`。手元の pane-nav の変更を試すときは `nh home switch -c work . -- --override-input pane-nav path:../pane-nav`。
+Ctrl+h/j/k/l で、Rex・tmux のペインと Neovim の split をまたいで移動する（自作の [pane-nav](https://github.com/t0m0h1de/pane-nav) を flake の入力で使う）。入れ子（Rex の中の tmux、tmux の中の nvim など）でも、まず一番内側が動き、その層の端まで来たら外側の層のペインへ移る。プレフィックスは層ごとに分けている（Rex `cmd+b`、tmux `ctrl+b`）。設定は `modules/shell/pane-nav.nix`。手元の pane-nav の変更を試すときは `nh home switch -c work . -- --override-input pane-nav path:../pane-nav`。
 
 ### 開発ツールの追従（dev-refresh）
 

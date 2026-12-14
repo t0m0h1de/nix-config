@@ -8,7 +8,7 @@
     # hunk のビルド(bun2nix)は flake-parts で全 system を評価するため、x86_64-darwin を削除した
     # nixpkgs(26.11 以降)に follows させると x86_64-darwin の評価だけで失敗する。
     # そこで hunk のビルド用 nixpkgs だけ x86_64-darwin をまだ含む rev(2026-07-05, 前回 hunk が
-    # ビルドできた版)に固定する。メインの nixpkgs は最新のまま(=herdr 0.7.3)にできる。
+    # ビルドできた版)に固定する。メインの nixpkgs は最新のままにできる。
     # 将来 upstream(hunk/bun2nix)が x86_64-darwin を systems から外したら follows に戻してよい。
     nixpkgs-hunk.url = "github:nixos/nixpkgs/c4013e501c048ae7c4a8940c92837636042bf6c3";
 
@@ -35,7 +35,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    # pane-nav: Ctrl+h/j/k/l で Neovim・herdr・tmux・Rex のペインをまたいで移動する(自作)。
+    # pane-nav: Ctrl+h/j/k/l で Neovim・tmux・Rex のペインをまたいで移動する(自作)。
     pane-nav = {
       url = "github:t0m0h1de/pane-nav";
       inputs.nixpkgs.follows = "nixpkgs";
