@@ -56,6 +56,13 @@
     end
   '';
 
+  # Rex.app の設定 → General → Remote Control(CLI の `rex do session.select` などで画面を操作できる)。
+  # アプリの UserDefaults(com.superlogical.rex)のキー。HM モジュールにはオプションが無いので defaults で入れる。
+  # 秘書や rws(dotfiles/zshrc)が画面の切替に使う。他のキーはアプリ自身が書くので触らない。
+  targets.darwin.defaults = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
+    "com.superlogical.rex"."rex.client.remoteControl" = true;
+  };
+
   # Rex のターミナルは、アプリ同梱の rex があるディレクトリを REX_BIN_DIR に入れて PATH の先頭に置くが、
   # zsh の初期化で PATH が組み直されると Nix の rex が先に来る。アプリの版と揃えるため戻す
   # (公式の案内どおり。home.sessionPath ではなくシェルの初期化に書く)。
