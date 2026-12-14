@@ -1,5 +1,16 @@
 { lib, pkgs, ... }:
+let
+  # herdr の Agents ピッカー(prefix+a)の代わり。Rex にはサイドバーが無いので、全セッションの
+  # 「状態を報告しているエージェント」を fzf で一覧して飛ぶ。本体は dotfiles/rex/rex-agents。
+  # rex はアプリ同梱のものを PATH から使う(REX_BIN_DIR。下の zsh 初期化を参照)。
+  rexAgents = pkgs.writeShellScriptBin "rex-agents" ''
+    export PATH=${lib.makeBinPath [ pkgs.jq pkgs.fzf pkgs.coreutils ]}:$PATH
+    ${builtins.readFile ../../dotfiles/rex/rex-agents}
+  '';
+in
 {
+  home.packages = [ rexAgents ];
+
   # Rex の CLI(rex。サーバーも兼ねる 1 本のバイナリ)と、terminfo(xterm-rex)、
   # ssh guard(xterm-rex を知らないホストへ TERM を渡さない設定。programs.ssh 経由で ~/.ssh/config に入る)。
   # Mac のアプリ本体(サーバー同梱)は DMG 配布なので Nix の外で入れる。Mac では services.rex は使えない
@@ -42,6 +53,22 @@
     p("shift+/", "client.palette.toggle")   -- ?
 
     p("shift+g", "client.settings")
+
+    -- herdr の Agents ピッカー(prefix+a)の代わり。全セッションのエージェントを状態付きで一覧して飛ぶ。
+    -- フロートの層に fzf を開く(rex-agents。終わると層は閉じる)。シェルの初期化を通すので PATH が通る。
+    rex.bind("cmd+b>a", function(ctx, ev)
+      rex.session.new_layer{
+        session_id = ctx.session_id,
+        bounds = { 0.1, 0.1, 0.8, 0.7 },
+        focus = true,
+        layout = { block = {
+          flavor = "com.superlogical.terminal.shell",
+          label = "agents",
+          options = { command = { "rex-agents" } },
+        } },
+      }
+      return true
+    end)
 
     -- リサイズ: tmux と同じく prefix+H/J/K/L で 5 ずつ。Rex には tmux の -r(連打)の待ち時間が
     -- ないので、prefix+r で repeat モードに入れば H/J/K/L を続けて押せる(Enter / Escape で抜ける)。
