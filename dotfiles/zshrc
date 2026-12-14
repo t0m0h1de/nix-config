@@ -115,5 +115,31 @@ function hws() {
   herdr workspace create --cwd "$PWD" --label "$label" --focus
 }
 
+# rex 版 hws: カレントディレクトリの session を repo@branch ラベルで作って画面に出す。
+# 命名規則は hws と同じ。同じラベルの session が既にあれば作らず、それを出す。
+# 画面への切替は Rex.app の設定(General)で Remote Control を有効にしている時だけ効く。
+# 無効でも session 自体は作られる(prefix+s で選べる)。
+function rws() {
+  local label main_wt repo b sid
+  main_wt=$(git worktree list 2>/dev/null | head -1 | awk '{print $1}')
+  if [ -n "$main_wt" ]; then
+    repo=$(basename "$main_wt")
+    b=$(git branch --show-current 2>/dev/null)
+    if [ -n "$b" ]; then
+      label="$repo@${b##*/}"
+    else
+      label="$repo"
+    fi
+  else
+    label=$(basename "$PWD")
+  fi
+  sid=$(rex ls --json 2>/dev/null | jq -r --arg l "$label" '(.sessions // .)[] | select(.label == $l) | .session_id' | head -1)
+  if [ -z "$sid" ]; then
+    sid=$(rex new "$label" -c "$PWD" --json | jq -r '.session_id') || return 1
+  fi
+  rex do session.select --args "{\"session_id\":\"$sid\"}" 2>/dev/null \
+    || echo "rex: $label を用意した。画面の切替は prefix+s(Remote Control が無効だと自動では切り替わらない)" >&2
+}
+
 # Default abbreviations are merged into zsh-abbr's writable user file by
 # modules/shell/zsh.nix activation, so shell startup does not write to its job queue.
