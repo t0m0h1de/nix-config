@@ -103,11 +103,15 @@ in
     end
   '';
 
-  # Rex.app の設定 → General → Remote Control(CLI の `rex do session.select` などで画面を操作できる)。
-  # アプリの UserDefaults(com.superlogical.rex)のキー。HM モジュールにはオプションが無いので defaults で入れる。
-  # 秘書や rws(dotfiles/zshrc)が画面の切替に使う。他のキーはアプリ自身が書くので触らない。
+  # Rex.app の UserDefaults(com.superlogical.rex)のキー。HM モジュールにはオプションが無いので defaults で入れる。
+  # - rex.client.remoteControl: General → Remote Control(秘書や rws(dotfiles/zshrc)が画面の切替に使う)
+  # - Workspace.terminalCopyOnSelect: Terminal → Copy on Selection(テキスト選択時に自動でクリップボードへコピー)
+  # 他のキーはアプリ自身が書くので触らない。
   targets.darwin.defaults = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
-    "com.superlogical.rex"."rex.client.remoteControl" = true;
+    "com.superlogical.rex" = {
+      "rex.client.remoteControl" = true;
+      "Workspace.terminalCopyOnSelect" = true;
+    };
   };
 
   # rex-seen を常駐させる。止まったら launchd が起動し直す(アプリの更新や終了でサーバーとの接続が切れたとき)。
