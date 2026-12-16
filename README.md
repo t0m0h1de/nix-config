@@ -140,7 +140,7 @@ home-manager switch --flake .#darwin  # macOS（個人用）
 
 ### パッケージの更新
 
-更新は GitHub Actions で行う。`.github/workflows/update.yml` が対象ごとに曜日をずらして(いずれも 03:00 JST)以下を更新し、対象ごとに PR(ブランチ `update/<name>`)を作る。PR では CI(`.github/workflows/ci.yml`)が全プロファイルをビルドし、通れば auto-merge される。手動実行(Actions → Update → Run workflow)では対象を1つ選ぶか `all` で全部を更新できる。
+更新は GitHub Actions で行う。`.github/workflows/update.yml` が対象ごとに曜日をずらして(いずれも 03:00 JST)以下を更新し、対象ごとに PR(ブランチ `update/<name>`)を作る。PR では CI(`.github/workflows/ci.yml`)が全プロファイルをビルドする。マージは差分を見てから手動で行う(auto-merge はしない)。手動実行(Actions → Update → Run workflow)では対象を1つ選ぶか `all` で全部を更新できる。
 
 | 対象 | 曜日 | 更新方法 |
 | --- | --- | --- |

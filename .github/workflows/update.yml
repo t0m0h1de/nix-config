@@ -6,11 +6,10 @@ name: Update
 # トークン: secret BOT_TOKEN(PAT もしくは GitHub App トークン。contents / pull-requests の write 権限)を
 # 使う。GITHUB_TOKEN で作った PR では CI が起動しないため。未設定なら GITHUB_TOKEN で PR だけ作る
 # (その場合 CI は PR 画面から手動で再実行するか、workflow_dispatch で起動する)。
-# auto-merge: main の branch protection に必須 status check が登録されている時だけ有効化する。
-# 保護が無い、または必須 check が空だと `gh pr merge --auto` は CI を待たずに即マージしてしまうため。
-# flake-lock は auto-merge しない: 自分の public repository(nix-zenn-cli、pane-nav)や他人の flake の
-# 新しいコミットを取り込み、次の switch でそのまま手元で動く。どれかの main が乗っ取られても
-# CI は通ってしまうので、差分を人が見てからマージする。
+# マージは人が行う(auto-merge はしない): flake.lock の更新は自分の public repository(nix-zenn-cli、
+# pane-nav)や他人の flake の新しいコミットを、overlay の bump は上流のリリース物を取り込み、
+# 次の switch でそのまま手元で動く。上流が乗っ取られてコミットやリリースが差し替えられても、
+# ハッシュの更新と CI のビルドは通ってしまうので、差分を人が見てからマージする。
 
 # スケジュール: 対象ごとに曜日をずらし、bump PR の CI(特に同時実行数の少ない macOS ランナー)が
 # 一度に集中しないようにしている。cron は UTC なので、JST では翌日 03:00 になる。
@@ -132,7 +131,6 @@ jobs:
           } > "$RUNNER_TEMP/body.md"
 
       - name: Create pull request
-        id: cpr
         uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         with:
           token: ${{ secrets.BOT_TOKEN || github.token }}
@@ -142,18 +140,3 @@ jobs:
           title: ${{ steps.meta.outputs.title }}
           body-path: ${{ runner.temp }}/body.md
           labels: dependencies
-
-      - name: Enable auto-merge
-        if: matrix.name != 'flake-lock' && steps.cpr.outputs.pull-request-number != '' && steps.cpr.outputs.pull-request-operation != 'closed'
-        env:
-          GH_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
-          PR: ${{ steps.cpr.outputs.pull-request-number }}
-        run: |
-          # 保護があっても必須 check が空なら `--auto` は即マージになるので、check の登録まで確かめる。
-          required=$(gh api "repos/${GITHUB_REPOSITORY}/branches/main" \
-            --jq '.protection.required_status_checks.contexts // [] | length')
-          if [ "$required" -eq 0 ]; then
-            echo "::warning::main に必須 status check が無いため auto-merge を有効化しません(CI を待たずにマージされるのを防ぐため)"
-            exit 0
-          fi
-          gh pr merge --auto --squash "$PR"
