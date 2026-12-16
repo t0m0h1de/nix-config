@@ -49,10 +49,17 @@
         inherit system;
         overlays = [ customOverlay ];
       };
-      mkHome = { system, isWork ? false, homeUsername ? null }: home-manager.lib.homeManagerConfiguration {
+      homeSpecs = {
+        linux = { system = "x86_64-linux"; };
+        game = { system = "x86_64-linux"; homeUsername = "sawada"; };
+        darwin = { system = "aarch64-darwin"; };
+        work = { system = "aarch64-darwin"; isWork = true; };
+      };
+      availableProfiles = builtins.attrNames homeSpecs;
+      mkHome = profileName: { system, isWork ? false, homeUsername ? null }: home-manager.lib.homeManagerConfiguration {
         pkgs = mkPkgs system;
         extraSpecialArgs = {
-          inherit isWork;
+          inherit isWork profileName availableProfiles;
         };
         modules = [
           nixvim.homeModules.nixvim
@@ -66,12 +73,7 @@
       };
     in
     {
-      homeConfigurations = {
-        linux = mkHome { system = "x86_64-linux"; };
-        game = mkHome { system = "x86_64-linux"; homeUsername = "sawada"; };
-        darwin = mkHome { system = "aarch64-darwin"; };
-        work = mkHome { system = "aarch64-darwin"; isWork = true; };
-      };
+      homeConfigurations = nixpkgs.lib.mapAttrs mkHome homeSpecs;
 
       # overlay で定義したパッケージを単体で公開する(その system で使えるものだけ)。
       # nix-update(.github/workflows/update.yml の bump)が `packages.<system>.<name>` を参照するのと、

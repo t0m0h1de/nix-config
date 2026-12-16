@@ -1,4 +1,4 @@
-{ pkgs, lib, isWork, ... }:
+{ pkgs, lib, isWork, profileName ? "", availableProfiles ? [ "darwin" "game" "linux" "work" ], ... }:
 let
   # dev-refresh: 開発ツールを最新の既定ブランチに追従させる(手で動かす)。
   #   1. 本リポジトリの最新 main を専用の clone に取り込み、`nh home switch` する(mise・CA などを上げる)
@@ -9,6 +9,7 @@ let
   #
   # 対象はマシンごとに違い、リポジトリ名も公開したくないので、本リポジトリには書かずに次のファイルで決める
   # (~/.claude/additional-directories.json と同じ発想)。無ければその手順を飛ばす。
+  # 対話端末で実行したときに未作成のファイルがあれば、プロファイル選択や空ファイル作成を案内する。
   #   ~/.config/dev-refresh/home-profile  switch するプロファイル名(例: work)
   #   ~/.config/dev-refresh/repos         clone の URL を 1 行に 1 つ(# 以降はコメント)
   #   ~/.config/dev-refresh/profile-packages  nix profile に入れる flake の参照を 1 行に 1 つ(# 以降はコメント)
@@ -26,8 +27,125 @@ let
       profile_file="$config_dir/home-profile"
       repos_file="$config_dir/repos"
       packages_file="$config_dir/profile-packages"
+      current_profile=${lib.escapeShellArg profileName}
+      available_profiles=(${lib.escapeShellArgs availableProfiles})
 
       log() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
+
+      read_profile() {
+        local line val
+        while IFS= read -r line || [ -n "$line" ]; do
+          val="$(printf '%s' "''${line%%#*}" | tr -d '[:space:]')"
+          if [ -n "$val" ]; then
+            printf '%s' "$val"
+            return 0
+          fi
+        done <"$1"
+      }
+
+      setup_home_profile() {
+        local default_choice=0 skip_choice i p choice selected matched
+        i=1
+        for p in "''${available_profiles[@]}"; do
+          if [ "$p" = "$current_profile" ]; then
+            default_choice="$i"
+          fi
+          i=$((i + 1))
+        done
+        skip_choice=$(( ''${#available_profiles[@]} + 1 ))
+
+        printf '使用するプロファイルは？ (%s)\n' "$profile_file"
+        i=1
+        for p in "''${available_profiles[@]}"; do
+          if [ "$p" = "$current_profile" ]; then
+            printf '  %d) %s (現在)\n' "$i" "$p"
+          else
+            printf '  %d) %s\n' "$i" "$p"
+          fi
+          i=$((i + 1))
+        done
+        printf '  %d) 設定しない (空のファイルを作成)\n' "$skip_choice"
+        printf '  0) 作成しない\n'
+
+        while true; do
+          printf '番号を選択 [%d]: ' "$default_choice"
+          if ! IFS= read -r choice; then
+            printf '\n'
+            break
+          fi
+          choice="$(printf '%s' "$choice" | tr -d '[:space:]')"
+          if [ -z "$choice" ]; then
+            choice="$default_choice"
+          fi
+          if [ "$choice" = "0" ]; then
+            break
+          elif [ "$choice" = "$skip_choice" ]; then
+            mkdir -p "$config_dir"
+            : >"$profile_file"
+            log "空のファイルを作成しました: $profile_file"
+            break
+          elif [[ "$choice" =~ ^[0-9]+$ ]] && [ "$choice" -ge 1 ] && [ "$choice" -le "''${#available_profiles[@]}" ]; then
+            selected="''${available_profiles[$((choice - 1))]}"
+            mkdir -p "$config_dir"
+            printf '%s\n' "$selected" >"$profile_file"
+            log "作成しました: $profile_file ($selected)"
+            break
+          else
+            matched=""
+            for p in "''${available_profiles[@]}"; do
+              if [ "$choice" = "$p" ]; then
+                matched="$p"
+                break
+              fi
+            done
+            if [ -n "$matched" ]; then
+              mkdir -p "$config_dir"
+              printf '%s\n' "$matched" >"$profile_file"
+              log "作成しました: $profile_file ($matched)"
+              break
+            fi
+            printf '無効な選択です。0〜%d の番号またはプロファイル名を入力してください\n' "$skip_choice"
+          fi
+        done
+      }
+
+      missing_files=()
+      [ -e "$profile_file" ] || missing_files+=("$profile_file")
+      [ -e "$repos_file" ] || missing_files+=("$repos_file")
+      [ -e "$packages_file" ] || missing_files+=("$packages_file")
+
+      if [ "''${#missing_files[@]}" -gt 0 ]; then
+        log "以下の設定ファイルがありません:"
+        for f in "''${missing_files[@]}"; do
+          printf '  - %s\n' "$f"
+        done
+        if [ -t 0 ]; then
+          if [ ! -e "$profile_file" ]; then
+            setup_home_profile
+          fi
+          missing_empty_files=()
+          [ -e "$repos_file" ] || missing_empty_files+=("$repos_file")
+          [ -e "$packages_file" ] || missing_empty_files+=("$packages_file")
+          if [ "''${#missing_empty_files[@]}" -gt 0 ]; then
+            printf '空のファイルを作成しますか？\n'
+            for f in "''${missing_empty_files[@]}"; do
+              printf '  - %s\n' "$f"
+            done
+            printf '[y/N]: '
+            if IFS= read -r answer; then
+              case "$answer" in
+                [yY] | [yY][eE][sS])
+                  mkdir -p "$config_dir"
+                  for f in "''${missing_empty_files[@]}"; do
+                    : >"$f"
+                    log "空のファイルを作成しました: $f"
+                  done
+                  ;;
+              esac
+            fi
+          fi
+        fi
+      fi
 
       skip_mise=0
       ${lib.optionalString isWork ''
@@ -92,14 +210,18 @@ let
 
       # 1. nix-config の最新 main を switch する
       if [ -r "$profile_file" ]; then
-        profile="$(tr -d '[:space:]' <"$profile_file")"
-        log "nix-config を取り込んで switch する(-c $profile)"
-        if sync_repo "${nixConfigUrl}" "$data_dir/nix-config" &&
-          nh home switch --no-nom -c "$profile" "$data_dir/nix-config"; then
-          log "nix-config: switch した"
+        profile="$(read_profile "$profile_file")"
+        if [ -z "$profile" ]; then
+          log "nix-config: $profile_file が空なので飛ばす"
         else
-          log "!!! nix-config: 失敗"
-          fail=1
+          log "nix-config を取り込んで switch する(-c $profile)"
+          if sync_repo "${nixConfigUrl}" "$data_dir/nix-config" &&
+            nh home switch --no-nom -c "$profile" "$data_dir/nix-config"; then
+            log "nix-config: switch した"
+          else
+            log "!!! nix-config: 失敗"
+            fail=1
+          fi
         fi
       else
         log "nix-config: $profile_file が無いので飛ばす"
@@ -109,26 +231,34 @@ let
       if [ "$skip_mise" -eq 1 ]; then
         fail=1
       elif [ -r "$repos_file" ]; then
-        # 専用の clone の下だけを、このプロセスに限って信頼する(mise trust の記録は残さない)。
-        # 既定ブランチ(レビュー済み)の mise.toml なので、hooks やタスクも含めて信頼してよい前提。
-        export MISE_TRUSTED_CONFIG_PATHS="$data_dir/repos"
-        export MISE_YES=1
+        repo_urls=()
         while IFS= read -r line || [ -n "$line" ]; do
           url="$(printf '%s' "''${line%%#*}" | tr -d '[:space:]')"
           [ -z "$url" ] && continue
-          if ! dir="$(repo_dir "$url")"; then
-            log "!!! 置き場所を決められない URL: $url"
-            fail=1
-            continue
-          fi
-          log "$url"
-          if sync_repo "$url" "$dir" && (cd "$dir" && mise install); then
-            :
-          else
-            log "!!! 失敗: $url"
-            fail=1
-          fi
+          repo_urls+=("$url")
         done <"$repos_file"
+        if [ "''${#repo_urls[@]}" -eq 0 ]; then
+          log "repos: $repos_file が空なので飛ばす"
+        else
+          # 専用の clone の下だけを、このプロセスに限って信頼する(mise trust の記録は残さない)。
+          # 既定ブランチ(レビュー済み)の mise.toml なので、hooks やタスクも含めて信頼してよい前提。
+          export MISE_TRUSTED_CONFIG_PATHS="$data_dir/repos"
+          export MISE_YES=1
+          for url in "''${repo_urls[@]}"; do
+            if ! dir="$(repo_dir "$url")"; then
+              log "!!! 置き場所を決められない URL: $url"
+              fail=1
+              continue
+            fi
+            log "$url"
+            if sync_repo "$url" "$dir" && (cd "$dir" && mise install); then
+              :
+            else
+              log "!!! 失敗: $url"
+              fail=1
+            fi
+          done
+        fi
       else
         log "repos: $repos_file が無いので飛ばす"
       fi
@@ -137,15 +267,19 @@ let
       #    一覧に無くて入っていないものは add、入っているものは upgrade。中身が変わったら after/<項目名> を動かす。
       #    一覧に無い項目は知らせるだけで、消さない(nix profile remove <項目名> は手で)。
       if [ -r "$packages_file" ]; then
-        if ! installed="$(nix profile list --json)"; then
+        wanted=()
+        while IFS= read -r line || [ -n "$line" ]; do
+          ref="$(printf '%s' "''${line%%#*}" | tr -d '[:space:]')"
+          [ -z "$ref" ] && continue
+          wanted+=("$ref")
+        done <"$packages_file"
+        if [ "''${#wanted[@]}" -eq 0 ]; then
+          log "profile-packages: $packages_file が空なので飛ばす"
+        elif ! installed="$(nix profile list --json)"; then
           log "!!! nix profile list に失敗"
           fail=1
         else
-          wanted=()
-          while IFS= read -r line || [ -n "$line" ]; do
-            ref="$(printf '%s' "''${line%%#*}" | tr -d '[:space:]')"
-            [ -z "$ref" ] && continue
-            wanted+=("$ref")
+          for ref in "''${wanted[@]}"; do
             name="$(profile_name "$installed" "$ref")"
             if [ -z "$name" ]; then
               log "profile: 追加 $ref"
@@ -173,7 +307,7 @@ let
             else
               log "  変わらず"
             fi
-          done <"$packages_file"
+          done
           while IFS=$'\t' read -r name url; do
             [ -z "$name" ] && continue
             found=0
