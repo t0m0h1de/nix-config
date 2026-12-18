@@ -72,8 +72,17 @@ in
     -- フロートの層に fzf を開く(rex-agents。終わると層は閉じる)。コマンドは対話シェルの設定(.zshrc)を
     -- 読まないので PATH に ~/.nix-profile/bin が無い。そのため Nix のストアパスで直接呼ぶ。
     rex.bind("cmd+b>a", function(ctx, ev)
+      -- フロートは、キーを押したペイン(ctx.block_id)のタブに出す。window_id を渡さないとサーバー側の
+      -- アクティブなタブに出るが、エージェントが rex でタブを作るとそちらに移り、見ているタブとずれる。
+      local window_id
+      if ctx.block_id then
+        local ok, d = pcall(rex.call, "session.describe_block",
+          { session_id = ctx.session_id, block_id = ctx.block_id })
+        window_id = ok and d and d.block and d.block.window_id or nil
+      end
       rex.session.new_layer{
         session_id = ctx.session_id,
+        window_id = window_id,
         bounds = { 0.1, 0.1, 0.8, 0.7 },
         focus = true,
         layout = { block = {

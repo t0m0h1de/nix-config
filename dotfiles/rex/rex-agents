@@ -4,7 +4,7 @@
 #
 #   rex-agents                   fzf で選んで、そのセッション・ブロックへ飛ぶ(prefix+a のフロートから呼ぶ)
 #   rex-agents --from BLOCK --session SID
-#                                呼び出し元のブロックとセッション。一覧から除き、直近の訪問先・既読として覚える
+#                                呼び出し元のブロックとセッション。一覧から除き、そのタブを見たと記録する
 #   rex-agents --list            一覧だけ TSV で出す: 表示行 \t session_id \t window_id \t block_id
 #   rex-agents --jump SID WID BID  指定のタブ・ブロックへ飛ぶ(fzf の enter から呼ばれる)
 #
@@ -17,12 +17,13 @@
 #   done の報告(updated_at)が、そのタブを最後に見た時刻より新しければ 🔵(未読)、そうでなければ 🟢。
 #   見た時刻は ~/.cache/rex-agents/seen に「window_id \t 時刻」で積む。書くのは、常駐の見張り
 #   (dotfiles/rex/rex-seen.lua。タブが切り替わるたび)と、この一覧(開いた場所と飛んだ先)。
-# 並び: 直近に訪れた順(MRU)が先。まだ訪れていないものは Rex 上の並び(セッション順 → タブ順)。
+# 並び: 「そのタブを最後に見た時刻」と「ブロックができた時刻」の新しい方が新しい順。同じなら Rex 上の並び
+#   (セッション順 → タブ順)。エージェントが新しく立ち上げたものは、できた時点で一番上に来て、
+#   ほかのタブを見るにつれて下がる。ブロックができた時刻は ID(UUIDv7)の先頭 48 ビット(ミリ秒)から読む。
 # 状態では並べ替えない(状態が変わるたびに順番が入れ替わると探しにくいため。状態はアイコンで見る)。
 # 画面の切替(session.select)は Rex.app の Remote Control が有効なときだけ効く(modules/shell/rex.nix)。
 set -u
 
-mru="${XDG_CACHE_HOME:-$HOME/.cache}/rex-agents/mru"
 seen="${XDG_CACHE_HOME:-$HOME/.cache}/rex-agents/seen"
 
 # タブを見たことを記録する(rex-seen.lua と同じ形式。時刻は updated_at の先頭 19 文字と比べられる形)。
@@ -57,13 +58,14 @@ icon() {
   esac
 }
 
-# 訪問したブロックを MRU の先頭へ積む(最大 200 件)。
-mru_push() { # block_id
-  [ -n "$1" ] || return 0
-  mkdir -p "$(dirname "$mru")"
-  touch "$mru"
-  { printf '%s\n' "$1"; grep -vxF "$1" "$mru"; } | head -n 200 >"$mru.tmp"
-  mv "$mru.tmp" "$mru"
+# ブロックができた時刻(YYYY-MM-DDTHH:MM:SS のローカル時刻)。ID は UUIDv7 なので、先頭 48 ビットが
+# 作成時刻のミリ秒。読めない ID なら空。
+created_time() { # block_id
+  local hex
+  hex=$(printf '%s' "${1#block:}" | tr -d '-' | cut -c1-12)
+  printf '%s' "$hex" | grep -Eq '^[0-9a-fA-F]{12}$' || return 0
+  # date は Nix の coreutils(GNU。modules/shell/rex.nix のラッパーが PATH の先頭に置く)
+  date -d "@$((16#$hex / 1000))" +%Y-%m-%dT%H:%M:%S
 }
 
 # 1 つの block を調べて、エージェントなら 1 行を書き出す(エージェントでなければ何も書かない)。
@@ -85,16 +87,22 @@ one_block() { # session_id session_label window_id window_label block_id out ord
     state="idle"
     app="claude-code"
   fi
+  # 時刻はどれも YYYY-MM-DDTHH:MM:SS のローカル時刻なので、文字列のまま比べられる。
+  local seen_at created recent
+  seen_at=$(seen_time "$wid")
   # done は、終わってからそのタブを見ていれば既読(idle)にする。
   if [ "$state" = done ]; then
-    local updated seen_at
+    local updated
     updated=$(printf '%s' "$rec" | jq -r '.updated_at // "" | .[0:19]')
-    seen_at=$(seen_time "$wid")
-    # 時刻はどちらも YYYY-MM-DDTHH:MM:SS のローカル時刻なので、文字列のまま比べられる。
     if [ -n "$seen_at" ] && [ -n "$updated" ] && [[ ! "$seen_at" < "$updated" ]]; then
       state="idle"
     fi
   fi
+  # 並びの鍵: 最後に見た時刻とブロックができた時刻の、新しい方。
+  created=$(created_time "$bid")
+  recent="$seen_at"
+  if [[ "$recent" < "$created" ]]; then recent="$created"; fi
+  [ -n "$recent" ] || recent="0000-00-00T00:00:00"
   cwd=$(printf '%s' "$proc" | jq -r '.foreground.cwd // ""' | awk -F/ '{print $NF}')
   # タブに名前を付けていない(Rex の既定の「Window 1a2b3c4d」のまま)なら、端末のタイトルを出す。
   # Claude Code は会話の題名をタイトルにする。先頭の ✳ や回転の記号は落とす。
@@ -102,8 +110,8 @@ one_block() { # session_id session_label window_id window_label block_id out ord
     wlabel=$(rex block call -s "$sid" -b "$bid" title 2>/dev/null | jq -r '.title // "" | sub("^[^\\p{L}\\p{N}#\\[(]+"; "")')
     [ -n "$wlabel" ] || wlabel="(no title)"
   fi
-  printf '%s\t%s %s · %s · %s · %s %s\t%s\t%s\t%s\n' \
-    "$ord" "$(icon "$state")" "$wlabel" "$slabel" "$app" "$cwd" "${msg:+· ${msg:0:40}}" \
+  printf '%s\t%s\t%s %s · %s · %s · %s %s\t%s\t%s\t%s\n' \
+    "$recent" "$ord" "$(icon "$state")" "$wlabel" "$slabel" "$app" "$cwd" "${msg:+· ${msg:0:40}}" \
     "$sid" "$wid" "$bid" >"$out"
 }
 
@@ -122,20 +130,15 @@ list() { # [除外するブロック]
     done < <(printf '%s' "$blocks" | jq -r '.blocks[]? | [.block_id, .window_id] | @tsv')
   done < <(rex ls --json | jq -r '.sessions[] | [.session_id, (.label // "(no label)")] | @tsv')
   wait
-  # 行の列: 通し番号(Rex 上の並び), 表示, session_id, window_id, block_id。
-  # MRU の位置を先頭に付けて(無ければ最後)、MRU → 通し番号の順に並べる。
-  # 現存しないブロックは出力に出ないので、MRU ファイルは次の push のたびに刈り込まれる。
-  touch "$mru" 2>/dev/null || true
+  # 行の列: 並びの鍵(時刻), 通し番号(Rex 上の並び), 表示, session_id, window_id, block_id。
+  # 時刻の新しい順 → 通し番号の順に並べ、呼び出し元のブロックを除く。
   cat "$tmp"/* 2>/dev/null \
-    | awk -F'\t' -v OFS='\t' -v f="$mru" -v ex="$exclude" '
-        BEGIN { while ((getline l < f) > 0) idx[l] = ++n }
-        $5 != ex { print (($5 in idx) ? idx[$5] : 1000000), $0 }' \
-    | sort -t"$(printf "\t")" -k1,1n -k2,2 \
+    | awk -F'\t' -v ex="$exclude" '$6 != ex' \
+    | sort -t"$(printf "\t")" -k1,1r -k2,2n \
     | cut -f3-
 }
 
 jump() { # session_id window_id block_id
-  mru_push "$3"
   seen_mark "$2"
   # 先にサーバー側で、そのタブとブロックにフォーカスを移す。
   rex focus -s "$1" "$3" >/dev/null 2>&1
@@ -155,9 +158,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-# 呼び出し元(今いる所)を直近の訪問先として覚える。次に開いたとき、そこへ戻れるように先頭に来る。
-# 今いるタブは見ているので、既読にする。
-mru_push "$from"
+# 呼び出し元(今いるタブ)は見ているので、見た時刻を記録する(既読になり、次に開いたとき先頭に来る)。
 if [ -n "$from" ] && [ -n "$from_session" ]; then
   seen_mark "$(rex block inspect -s "$from_session" "$from" --json 2>/dev/null | jq -r '.block.window_id // empty')"
 fi

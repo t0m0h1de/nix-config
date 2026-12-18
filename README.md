@@ -187,7 +187,7 @@ disk-cleanup -y caches   # キャッシュだけ消す
 
 ### エージェントの一覧（rex-agents）
 
-Rex の `prefix+a`（`cmd+b` → `a`）で、全セッションの Claude Code などのエージェントを状態付き（🔴 blocked・🟡 working・🔵 done・🟢 idle）でフロートに一覧し、選ぶとそのタブへ飛ぶ。並びは直近に訪れた順、まだ訪れていないものは Rex 上の並び。`ctrl-j/k` で上下に動く。本体は `dotfiles/rex/rex-agents`。
+Rex の `prefix+a`（`cmd+b` → `a`）で、全セッションの Claude Code などのエージェントを状態付き（🔴 blocked・🟡 working・🔵 done・🟢 idle）でフロートに一覧し、選ぶとそのタブへ飛ぶ。並びは、そのタブを最後に見た時刻とできた時刻の新しい方が新しい順（エージェントが新しく立ち上げたものは一番上に来る）。フロートは `prefix+a` を押したタブに出る。`ctrl-j/k` で上下に動く。本体は `dotfiles/rex/rex-agents`。
 
 🔵 done は未読の意味で、終わったあとにそのタブを開くと 🟢 になる（herdr と同じ）。タブを開いたことは、常駐の見張り `rex-seen`（launchd、`dotfiles/rex/rex-seen.lua`）がタブの切り替えのたびに `~/.cache/rex-agents/seen` に記録する。ログは `~/Library/Logs/rex-seen.log`。アプリでセッションだけを切り替え、前から開いていたタブを見た場合は記録されない（Rex がそのイベントを出さないため）。そのタブで一覧を開けば既読になる。
 
