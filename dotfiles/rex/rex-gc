@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# rex-gc: Rex のゴミになったタブ(ブロック)とセッションを片付ける。
+#
+#   rex-gc                     対話: 全種類の候補を fzf で出し、選んだもの(複数可)を確認してから閉じる
+#                              (プレビューは画面の末尾。tab で選択、ctrl-a で全選択)
+#   rex-gc KIND... [--days N]  指定の種類の候補を出し(dry run)、y で閉じる
+#   rex-gc KIND... --dry-run   候補を出すだけ
+#   rex-gc KIND... --yes       確認せずに閉じる
+#
+# KIND(複数可。all は全部):
+#   exited  プログラムが終わって画面だけ残っているブロック
+#   stale   エージェント(状態を報告しているもの、または Claude Code)で、working ではなく、
+#           N 日(--days、既定 3)のあいだ動きが無いもの。動きは「状態の更新」「タブを見た時刻
+#           (rex-agents の既読の記録)」「ブロックができた時刻」の一番新しいもので測る
+#   shell   前面がシェル(zsh など)だけで、何も動いていないブロック
+#   empty   タブが 0 のセッション。片付けの結果タブが無くなるセッションも含む(セッションごと消す)
+#
+# 閉じないもの: working のエージェント、rex-gc を動かしているブロック、keep に当たるもの。
+#   keep は ~/.config/rex-gc/keep に 1 行 1 つの正規表現(「セッション名/タブ名」に当てる。
+#   空のセッションは「セッション名/」に当てる。# は注釈)。既定は modules/shell/rex.nix が置く。
+# 閉じたものは ~/.cache/rex-gc/log に記録する(時刻, 種類, セッション, タブ名, cwd, コマンド)。
+# Claude Code を閉じても、cwd で `claude --resume` すれば会話を選び直せる。
+set -u
+
+collect="${REX_AGENTS_COLLECT:-$(dirname "${BASH_SOURCE[0]}")/rex-agents-collect.lua}"
+seen_file="${XDG_CACHE_HOME:-$HOME/.cache}/rex-agents/seen"
+keep_file="${XDG_CONFIG_HOME:-$HOME/.config}/rex-gc/keep"
+log="${XDG_CACHE_HOME:-$HOME/.cache}/rex-gc/log"
+
+usage() { sed -n '/^# rex-gc:/,/^set -u/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
+
+kinds="" days=3 mode=interactive
+while [ $# -gt 0 ]; do
+  case "$1" in
+    exited | stale | shell | empty) kinds="$kinds $1" ;;
+    all) kinds=" exited stale shell empty" ;;
+    --days) days="${2:?--days に日数を}"; shift ;;
+    --days=*) days="${1#--days=}" ;;
+    -n | --dry-run) mode=dry ;;
+    -y | --yes) mode=yes ;;
+    -h | --help) usage; exit 0 ;;
+    *) echo "rex-gc: 知らない引数: $1" >&2; usage >&2; exit 2 ;;
+  esac
+  shift
+done
+case "$days" in '' | *[!0-9]*) echo "rex-gc: --days は 0 以上の整数" >&2; exit 2 ;; esac
+if [ -n "$kinds" ]; then
+  [ "$mode" = interactive ] && mode=ask
+else
+  [ "$mode" = interactive ] || { echo "rex-gc: --dry-run / --yes には KIND を指定する" >&2; exit 2; }
+  kinds=" exited stale shell empty"
+fi
+
+seen_text=""
+[ -f "$seen_file" ] && seen_text="$(cat "$seen_file")"
+keep_text=""
+[ -f "$keep_file" ] && keep_text="$(grep -v '^[[:space:]]*\(#\|$\)' "$keep_file")"
+
+# 候補を作る jq。入力は rex-agents-collect.lua の結果。
+# 出す列: 並びの鍵(最後の動き), 種類, session_id, window_id, block_id, 表示, 記録用(cwd \x1f コマンド)
+gc_jq='
+  def created:
+    (ltrimstr("block:") | gsub("-"; "") | .[0:12] | ascii_downcase) as $h
+    | if ($h | test("^[0-9a-f]{12}$")) then
+        ($h | explode | reduce .[] as $c (0; . * 16 + (if $c >= 97 then $c - 87 else $c - 48 end)))
+        | . / 1000 | floor | strflocaltime("%Y-%m-%dT%H:%M:%S")
+      else "" end;
+  ($kinds | split(" ") | map(select(. != ""))) as $kinds
+  | (now - ($days | tonumber) * 86400 | strflocaltime("%Y-%m-%dT%H:%M:%S")) as $cutoff
+  | ($keep | split("\n") | map(select(. != ""))) as $keep
+  | ($seen | split("\n") | map(split("\t") | select(length >= 2))
+    | reduce .[] as $l ({}; if (.[$l[0]] // "") < $l[1] then .[$l[0]] = $l[1] else . end)) as $seen_at
+  # ブロックごとに種類を決める(どれにも当たらなければ null)
+  | [ .blocks[]
+      | ((.records // []) | if type == "array" then . else [] end
+         | (map(select(.id == null))[0] // .[0])) as $rec
+      | ($rec.state // "") as $state
+      | ([.process.name, .process.argv0, .process.path] | map(. // "") | join(" ")) as $cmd
+      | ($cmd | test("claude"; "i")) as $is_claude
+      | (if (.window_label // "") == "" or (.window_label | test("^Window [0-9a-f]{8}$")) then
+           ((.title // "") | sub("^[^\\p{L}\\p{N}#\\[(]+"; "") | if . == "" then "(no title)" else . end)
+         else .window_label end) as $name
+      | ([(($rec.updated_at // "") | .[0:19]), ($seen_at[.window_id] // ""), (.block_id | created)] | max) as $last
+      | (if .last_exit != null then "exited"
+         elif $state == "working" then null
+         elif ($state != "" or $is_claude) then (if $last < $cutoff then "stale" else null end)
+         elif ((.process.name // "") | test("^-?(zsh|bash|fish|sh|nu)$")) then "shell"
+         else null end) as $kind
+      | . + {kind: $kind, name: $name, last: $last, state: $state, cmd: (.process.argv0 // .process.name // "")}
+      | select(.block_id != $self)
+    ] as $blocks
+  | ($blocks | map(select(.kind != null and (.kind as $k | $kinds | index($k))
+                          and ((.session_label + "/" + .name) as $s | all($keep[]; . as $re | $s | test($re) | not))))) as $hits
+  | ($hits | map(.block_id)) as $hit_ids
+  | ($hits[]
+     | [ .last, .kind, .session_id, .window_id, .block_id,
+         "[\(.kind)] \(.session_label) / \(.name)  (\(if .state != "" then .state + ", " else "" end)\(.last[0:16] | sub("T"; " ")))",
+         "\(.process.cwd // "")\u001f\(.cmd)" ] | @tsv),
+    # empty: もとからタブが 0 のセッションと、候補を閉じるとブロックが無くなるセッション
+    (if ($kinds | index("empty")) then
+       .sessions[]
+       | .session_id as $sid
+       | ($blocks | map(select(.session_id == $sid))) as $mine
+       | select(.windows == 0 or (($mine | length) > 0 and all($mine[]; .block_id as $b | $hit_ids | index($b))))
+       | select((.session_label + "/") as $s | all($keep[]; . as $re | $s | test($re) | not))
+       | [ "", "empty", .session_id, "", "",
+           "[empty] \(.session_label)  (\(if .windows == 0 then "タブ 0" else "片付けると空になる" end))", "" ] | @tsv
+     else empty end)
+'
+
+candidates="$(rex --autostart=false do "$collect" --json \
+  | jq -r --arg kinds "$kinds" --arg days "$days" --arg seen "$seen_text" --arg keep "$keep_text" \
+      --arg self "${REX_BLOCK:-}" "$gc_jq")" || { echo "rex-gc: Rex から一覧を取れなかった" >&2; exit 1; }
+# 古い順(empty は最後)
+candidates="$(printf '%s\n' "$candidates" | awk -F'\t' 'NF' | sort -t$'\t' -k2,2 -k1,1 | awk -F'\t' '$2 != "empty"' ;
+              printf '%s\n' "$candidates" | awk -F'\t' '$2 == "empty"')"
+candidates="$(printf '%s\n' "$candidates" | awk 'NF')"
+
+if [ -z "$candidates" ]; then
+  echo "rex-gc: 片付けるものはありません(KIND:$kinds, --days $days)"
+  exit 0
+fi
+
+show() { printf '%s\n' "$1" | cut -f6 | sed 's/^/  /'; }
+
+case "$mode" in
+  interactive)
+    command -v fzf >/dev/null || { echo "rex-gc: fzf が無い" >&2; exit 1; }
+    selected="$(printf '%s\n' "$candidates" \
+      | fzf --multi --delimiter=$'\t' --with-nth=6 --no-sort --layout=reverse \
+          --header="閉じるものを選ぶ(tab: 選択 / ctrl-a: 全選択 / enter: 決定)。stale は ${days} 日以上動きの無いエージェント" \
+          --bind=ctrl-a:select-all,ctrl-d:deselect-all \
+          --preview='if [ -n {5} ]; then rex --autostart=false capture -s {3} -b {5} --trim 2>/dev/null | tail -n "$FZF_PREVIEW_LINES"; else echo "セッションごと消す"; fi' \
+          --preview-window=right,55%,wrap)"
+    [ -n "$selected" ] || { echo "rex-gc: 何も閉じませんでした"; exit 0; }
+    ;;
+  *) selected="$candidates" ;;
+esac
+
+n="$(printf '%s\n' "$selected" | wc -l | tr -d ' ')"
+echo "rex-gc: 次の ${n} 件を閉じます"
+show "$selected"
+case "$mode" in
+  dry) echo "(dry run。閉じるには --yes を付けるか、--dry-run を外して y で答える)"; exit 0 ;;
+  yes) ;;
+  *)
+    printf '閉じますか? [y/N] '
+    read -r ans </dev/tty || ans=""
+    case "$ans" in y | Y | yes) ;; *) echo "rex-gc: やめました"; exit 0 ;; esac
+    ;;
+esac
+
+mkdir -p "$(dirname "$log")"
+ok=0 ng=0
+# ブロックを先に閉じ、セッションはあとで消す(empty は最後に並んでいる)
+while IFS=$'\t' read -r _ kind sid wid bid disp rest; do
+  if [ "$kind" = empty ]; then
+    # 対話で一部だけ選んだときなどに、残っているタブごと消さないよう、0 になったのを確かめてから消す
+    left="$(rex --autostart=false api call session.view "{\"session_id\":\"$sid\"}" 2>/dev/null | jq '.windows // [] | length')"
+    if [ "${left:-1}" != 0 ]; then
+      echo "rex-gc: タブが残っているので消さない: $disp" >&2
+      continue
+    fi
+    out="$(rex --autostart=false api call session.destroy "{\"session_id\":\"$sid\"}" 2>&1)"
+  else
+    out="$(rex --autostart=false api call block.close "{\"session_id\":\"$sid\",\"block_id\":\"$bid\"}" 2>&1)"
+  fi
+  if [ $? -eq 0 ]; then
+    ok=$((ok + 1))
+    printf '%s\t%s\t%s\t%s\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$kind" "$disp" "$(printf '%s' "$rest" | tr '\037' '\t')" >>"$log"
+  else
+    ng=$((ng + 1))
+    echo "rex-gc: 閉じられなかった: $disp: $out" >&2
+  fi
+done <<EOF
+$selected
+EOF
+echo "rex-gc: ${ok} 件閉じました$([ "$ng" -gt 0 ] && echo "(失敗 ${ng} 件)")。記録: $log"
+[ "$ng" -eq 0 ]

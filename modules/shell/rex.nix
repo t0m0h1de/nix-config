@@ -23,9 +23,25 @@ let
     export REX_AGENTS_COLLECT=${../../dotfiles/rex/rex-agents-collect.lua}
     ${builtins.readFile ../../dotfiles/rex/rex-agents}
   '';
+
+  # 終わったブロック・放置されたエージェント・素のシェル・空のセッションを片付ける。本体は dotfiles/rex/rex-gc。
+  # 材料は rex-agents と同じ collect で集める。
+  rexGc = pkgs.writeShellScriptBin "rex-gc" ''
+    export PATH=${lib.makeBinPath [ pkgs.jq pkgs.fzf pkgs.coreutils pkgs.gawk ]}:$PATH
+    if [ -n "''${REX_BIN_DIR:-}" ]; then export PATH="$REX_BIN_DIR:$PATH"; fi
+    export REX_AGENTS_COLLECT=${../../dotfiles/rex/rex-agents-collect.lua}
+    ${builtins.readFile ../../dotfiles/rex/rex-gc}
+  '';
 in
 {
-  home.packages = [ rexAgents ];
+  home.packages = [ rexAgents rexGc ];
+
+  # rex-gc が閉じないもの(1 行 1 つの正規表現を「セッション名/タブ名」に当てる)。
+  # 秘書(secretary-setup が立てる「秘書」のタブ)とその下働きは、放置に見えても待機しているだけなので守る。
+  xdg.configFile."rex-gc/keep".text = ''
+    /秘書$
+    ^秘書のワーカー/
+  '';
 
   # Rex の CLI(rex。サーバーも兼ねる 1 本のバイナリ)と、terminfo(xterm-rex)、
   # ssh guard(xterm-rex を知らないホストへ TERM を渡さない設定。programs.ssh 経由で ~/.ssh/config に入る)。

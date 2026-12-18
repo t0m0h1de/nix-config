@@ -191,6 +191,26 @@ Rex の `prefix+a`（`cmd+b` → `a`）で、全セッションの Claude Code �
 
 🔵 done は未読の意味で、終わったあとにそのタブを開くと 🟢 になる（herdr と同じ）。タブを開いたことは、常駐の見張り `rex-seen`（launchd、`dotfiles/rex/rex-seen.lua`）がタブの切り替えのたびに `~/.cache/rex-agents/seen` に記録する。ログは `~/Library/Logs/rex-seen.log`。アプリでセッションだけを切り替え、前から開いていたタブを見た場合は記録されない（Rex がそのイベントを出さないため）。そのタブで一覧を開けば既読になる。
 
+### タブの片付け（rex-gc）
+
+ゴミになったタブ（ブロック）とセッションを閉じる。本体は `dotfiles/rex/rex-gc`。
+
+| 種類 | 対象 |
+| --- | --- |
+| `exited` | プログラムが終わって画面だけ残っているブロック |
+| `stale` | working ではないエージェントで、`--days`（既定 3）日のあいだ動きの無いもの（状態の更新・タブを見た時刻・できた時刻の一番新しいもので測る） |
+| `shell` | 前面がシェルだけで何も動いていないブロック |
+| `empty` | タブが 0 のセッションと、片付けると空になるセッション（セッションごと消す） |
+
+```bash
+rex-gc                          # 全種類の候補を fzf で出し、選んだものを閉じる（プレビューは画面の末尾）
+rex-gc stale exited --dry-run   # 候補を出すだけ
+rex-gc stale --days 7           # 候補を出し、y で閉じる
+rex-gc all --yes                # 確認せずに全部閉じる
+```
+
+working のエージェントと、`~/.config/rex-gc/keep`（「セッション名/タブ名」に当てる正規表現。既定は秘書とその下働き。`modules/shell/rex.nix`）に当たるものは閉じない。閉じたものは `~/.cache/rex-gc/log` に cwd とコマンドつきで残るので、Claude Code ならその cwd で `claude --resume` すれば会話を選び直せる。
+
 ### ペインの移動（pane-nav）
 
 Ctrl+h/j/k/l で、Rex・tmux のペインと Neovim の split をまたいで移動する（自作の [pane-nav](https://github.com/t0m0h1de/pane-nav) を flake の入力で使う）。入れ子（Rex の中の tmux、tmux の中の nvim など）でも、まず一番内側が動き、その層の端まで来たら外側の層のペインへ移る。プレフィックスは層ごとに分けている（Rex `cmd+b`、tmux `ctrl+b`）。設定は `modules/shell/pane-nav.nix`。手元の pane-nav の変更を試すときは `nh home switch -c work . -- --override-input pane-nav path:../pane-nav`。
