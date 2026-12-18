@@ -19,6 +19,8 @@ let
     export PATH=${lib.makeBinPath [ pkgs.jq pkgs.fzf pkgs.coreutils ]}:$PATH
     # rex はアプリ同梱のもの。対話シェルの設定を読まない場面(フロート)でも見つかるようにする。
     if [ -n "''${REX_BIN_DIR:-}" ]; then export PATH="$REX_BIN_DIR:$PATH"; fi
+    # 一覧の材料を 1 回の `rex do` で集める Lua
+    export REX_AGENTS_COLLECT=${../../dotfiles/rex/rex-agents-collect.lua}
     ${builtins.readFile ../../dotfiles/rex/rex-agents}
   '';
 in

@@ -9,7 +9,7 @@
 #   rex-agents --jump SID WID BID  指定のタブ・ブロックへ飛ぶ(fzf の enter から呼ばれる)
 #
 # エージェントの判定:
-#   1. プログラムが OSC 7501 で報告した状態を `rex block call program_status` で読む
+#   1. プログラムが OSC 7501 で報告した状態(program_status)を読む
 #      (working / blocked / done / idle / error)。
 #   2. 報告の無い Claude Code(報告しない古い版など)は、前面のプロセスが claude なら
 #      入力待ち(🟢 idle)として出す。
@@ -41,100 +41,64 @@ seen_compact() {
     && mv "$seen.tmp" "$seen"
 }
 
-# そのタブを最後に見た時刻(無ければ空)。
-seen_time() { # window_id
-  [ -f "$seen" ] || return 0
-  awk -F'\t' -v w="$1" '$1 == w && $2 > t { t = $2 } END { print t }' "$seen"
-}
-
-icon() {
-  case "$1" in
-    blocked) printf '🔴' ;;
-    error) printf '❗' ;;
-    working) printf '🟡' ;;
-    done) printf '🔵' ;;
-    idle) printf '🟢' ;;
-    *) printf '⚪' ;;
-  esac
-}
-
-# ブロックができた時刻(YYYY-MM-DDTHH:MM:SS のローカル時刻)。ID は UUIDv7 なので、先頭 48 ビットが
-# 作成時刻のミリ秒。読めない ID なら空。
-created_time() { # block_id
-  local hex
-  hex=$(printf '%s' "${1#block:}" | tr -d '-' | cut -c1-12)
-  printf '%s' "$hex" | grep -Eq '^[0-9a-fA-F]{12}$' || return 0
-  # date は Nix の coreutils(GNU。modules/shell/rex.nix のラッパーが PATH の先頭に置く)
-  date -d "@$((16#$hex / 1000))" +%Y-%m-%dT%H:%M:%S
-}
-
-# 1 つの block を調べて、エージェントなら 1 行を書き出す(エージェントでなければ何も書かない)。
-one_block() { # session_id session_label window_id window_label block_id out ordinal
-  local sid="$1" slabel="$2" wid="$3" wlabel="$4" bid="$5" out="$6" ord="$7"
-  local st rec proc state="" app="" msg="" cwd
-  proc=$(rex block call -s "$sid" -b "$bid" process 2>/dev/null) || return 0
-  st=$(rex block call -s "$sid" -b "$bid" program_status 2>/dev/null)
+# 一覧の行を作る jq。入力は rex-agents-collect.lua の結果、$seen は seen ファイルの中身。
+# 出す列: 並びの鍵(時刻), 通し番号(Rex 上の並び), 表示, session_id, window_id, block_id。
+# 時刻はどれも YYYY-MM-DDTHH:MM:SS のローカル時刻なので、文字列のまま比べられる。
+list_jq='
+  def icon: {blocked: "🔴", error: "❗", working: "🟡", done: "🔵", idle: "🟢"}[.] // "⚪";
+  # ブロックができた時刻。ID は UUIDv7 なので、先頭 48 ビットが作成時刻のミリ秒。読めなければ空。
+  def created:
+    (ltrimstr("block:") | gsub("-"; "") | .[0:12] | ascii_downcase) as $h
+    | if ($h | test("^[0-9a-f]{12}$")) then
+        ($h | explode | reduce .[] as $c (0; . * 16 + (if $c >= 97 then $c - 87 else $c - 48 end)))
+        | . / 1000 | floor | strflocaltime("%Y-%m-%dT%H:%M:%S")
+      else "" end;
+  # タブごとに、最後に見た時刻
+  ($seen | split("\n") | map(split("\t") | select(length >= 2))
+    | reduce .[] as $l ({}; if (.[$l[0]] // "") < $l[1] then .[$l[0]] = $l[1] else . end)) as $seen_at
+  | .blocks | to_entries[]
+  | .key as $ord | .value
+  | select(.block_id != $ex)
   # id の無い root の記録を優先し、無ければ先頭の記録を使う
-  rec=$(printf '%s' "$st" | jq -c '[.records[]?] | (map(select(.id == null))[0] // .[0]) // empty' 2>/dev/null)
-  if [ -n "$rec" ]; then
-    state=$(printf '%s' "$rec" | jq -r '.state // empty')
-    app=$(printf '%s' "$rec" | jq -r '.app // ""')
-    msg=$(printf '%s' "$rec" | jq -r '.msg // ""')
-  fi
-  if [ -z "$state" ]; then
-    # 状態をまだ報告していない: 前面のプロセスが claude なら、入力待ち(idle)のエージェントとして出す。
-    printf '%s' "$proc" | jq -e '[.foreground.name, .foreground.argv0, .foreground.path] | map(. // "") | join(" ") | test("claude"; "i")' >/dev/null 2>&1 || return 0
-    state="idle"
-    app="claude-code"
-  fi
-  # 時刻はどれも YYYY-MM-DDTHH:MM:SS のローカル時刻なので、文字列のまま比べられる。
-  local seen_at created recent
-  seen_at=$(seen_time "$wid")
+  # Lua の空の表は {} で返るので、配列でなければ空とみなす。
+  | ((.records // []) | if type == "array" then . else [] end
+     | (map(select(.id == null))[0] // .[0])) as $rec
+  | ($rec.state // "") as $state0
+  # 報告の無い Claude Code(報告しない古い版など)は、前面のプロセスが claude なら入力待ち(idle)として出す。
+  | ([.process.name, .process.argv0, .process.path] | map(. // "") | join(" ") | test("claude"; "i")) as $is_claude
+  | select($state0 != "" or $is_claude)
+  | (if $state0 == "" then "idle" else $state0 end) as $state1
+  | (if $state0 == "" then "claude-code" else ($rec.app // "") end) as $app
+  | ($seen_at[.window_id] // "") as $seen
   # done は、終わってからそのタブを見ていれば既読(idle)にする。
-  if [ "$state" = done ]; then
-    local updated
-    updated=$(printf '%s' "$rec" | jq -r '.updated_at // "" | .[0:19]')
-    if [ -n "$seen_at" ] && [ -n "$updated" ] && [[ ! "$seen_at" < "$updated" ]]; then
-      state="idle"
-    fi
-  fi
-  # 並びの鍵: 最後に見た時刻とブロックができた時刻の、新しい方。
-  created=$(created_time "$bid")
-  recent="$seen_at"
-  if [[ "$recent" < "$created" ]]; then recent="$created"; fi
-  [ -n "$recent" ] || recent="0000-00-00T00:00:00"
-  cwd=$(printf '%s' "$proc" | jq -r '.foreground.cwd // ""' | awk -F/ '{print $NF}')
+  | (($rec.updated_at // "") | .[0:19]) as $updated
+  | (if $state1 == "done" and $seen != "" and $updated != "" and ($seen >= $updated) then "idle" else $state1 end) as $state
+  | (.block_id | created) as $created
+  | ([$seen, $created] | max | if . == "" then "0000-00-00T00:00:00" else . end) as $recent
   # タブに名前を付けていない(Rex の既定の「Window 1a2b3c4d」のまま)なら、端末のタイトルを出す。
   # Claude Code は会話の題名をタイトルにする。先頭の ✳ や回転の記号は落とす。
-  if [ -z "$wlabel" ] || printf '%s' "$wlabel" | grep -Eq '^Window [0-9a-f]{8}$'; then
-    wlabel=$(rex block call -s "$sid" -b "$bid" title 2>/dev/null | jq -r '.title // "" | sub("^[^\\p{L}\\p{N}#\\[(]+"; "")')
-    [ -n "$wlabel" ] || wlabel="(no title)"
-  fi
-  printf '%s\t%s\t%s %s · %s · %s · %s %s\t%s\t%s\t%s\n' \
-    "$recent" "$ord" "$(icon "$state")" "$wlabel" "$slabel" "$app" "$cwd" "${msg:+· ${msg:0:40}}" \
-    "$sid" "$wid" "$bid" >"$out"
-}
+  | (if (.window_label // "") == "" or (.window_label | test("^Window [0-9a-f]{8}$")) then
+       ((.title // "") | sub("^[^\\p{L}\\p{N}#\\[(]+"; "")) | if . == "" then "(no title)" else . end
+     else .window_label end) as $wlabel
+  | ((.process.cwd // "") | split("/") | last // "") as $cwd
+  | (($rec.msg // "") | if . == "" then "" else "· " + .[0:40] end) as $msg
+  | [$recent, ($ord | tostring | ("000000" + .) | .[-6:]),
+     "\($state | icon) \($wlabel) · \(.session_label) · \($app) · \($cwd) \($msg)",
+     .session_id, .window_id, .block_id]
+  | @tsv
+'
+
+# 一覧の材料は、rex-agents-collect.lua を 1 回の `rex do` で動かして集める(ブロックごとに rex を起動すると
+# 遅いため)。場所は Nix のラッパーが REX_AGENTS_COLLECT で渡す。無ければこのスクリプトの隣。
+collect="${REX_AGENTS_COLLECT:-$(dirname "${BASH_SOURCE[0]}")/rex-agents-collect.lua}"
 
 list() { # [除外するブロック]
-  local exclude="${1:-}" tmp n sid slabel inspect blocks bid wid wlabel
-  tmp=$(mktemp -d)
-  trap 'rm -rf "$tmp"' RETURN
-  n=0
-  while IFS=$'\t' read -r sid slabel; do
-    inspect=$(rex session inspect "$sid" --json 2>/dev/null) || continue
-    blocks=$(rex block ls -s "$sid" --json 2>/dev/null) || continue
-    while IFS=$'\t' read -r bid wid; do
-      wlabel=$(printf '%s' "$inspect" | jq -r --arg w "$wid" '.windows[]? | select(.window_id == $w) | .label // ""')
-      n=$((n + 1))
-      one_block "$sid" "$slabel" "$wid" "$wlabel" "$bid" "$tmp/$n" "$(printf "%06d" "$n")" &
-    done < <(printf '%s' "$blocks" | jq -r '.blocks[]? | [.block_id, .window_id] | @tsv')
-  done < <(rex ls --json | jq -r '.sessions[] | [.session_id, (.label // "(no label)")] | @tsv')
-  wait
-  # 行の列: 並びの鍵(時刻), 通し番号(Rex 上の並び), 表示, session_id, window_id, block_id。
-  # 時刻の新しい順 → 通し番号の順に並べ、呼び出し元のブロックを除く。
-  cat "$tmp"/* 2>/dev/null \
-    | awk -F'\t' -v ex="$exclude" '$6 != ex' \
-    | sort -t"$(printf "\t")" -k1,1r -k2,2n \
+  local exclude="${1:-}" seen_text=""
+  [ -f "$seen" ] && seen_text=$(cat "$seen")
+  # 時刻の新しい順 → 通し番号(Rex 上の並び)の順に並べ、並びの鍵の 2 列を落とす。
+  rex --autostart=false do "$collect" --json 2>/dev/null \
+    | jq -r --arg seen "$seen_text" --arg ex "$exclude" "$list_jq" \
+    | sort -t"$(printf '\t')" -k1,1r -k2,2n \
     | cut -f3-
 }
 
