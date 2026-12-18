@@ -6,6 +6,7 @@
     ./packages.nix
     ./git.nix
     ./ssh.nix
+    ./ai-cli.nix
     ./claude.nix
     ./antigravity.nix
     ./codex.nix

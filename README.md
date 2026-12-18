@@ -302,22 +302,23 @@ nix flake show
 #### 運用例
 
 1. `home-manager switch --flake .#linux` (または `.#darwin`) 後はシェルを再起動する
-2. AI CLI は zsh alias から `npx` で起動する
-3. `type -a codex` / `type -a claude` などで alias の解決先を確認する
+2. AI CLI は `~/.local/bin` のラッパーから `npx` で起動する
+3. `type -a codex` / `type -a claude` などで解決先を確認する
 
-### AI CLI alias
+### AI CLI のラッパー
 
-このリポジトリでは AI CLI を zsh alias で `npx` 起動する。
-そのため Node.js / npm が利用可能であることを前提とする。
+このリポジトリでは AI CLI を Nix で入れず、`~/.local/bin/<名前>` に置くラッパー(`modules/core/ai-cli.nix`)で `npx` 起動する。
+そのため Node.js / npm が利用可能であることを前提とする。zsh の alias にしないのは、`.zshrc` を読まない bash やスクリプト、エージェントからも同じ版を使うため。
 
-```bash
-codex='npx @openai/codex'
-gemini-cli='npx @google/gemini-cli'
-copilot='npx @github/copilot'
-jules='npx @google/jules'
-```
+| コマンド | npm のパッケージ |
+|---|---|
+| `claude` | `@anthropic-ai/claude-code` |
+| `codex` | `@openai/codex` |
+| `gemini-cli` | `@google/gemini-cli` |
+| `copilot` | `@github/copilot` |
+| `jules` | `@google/jules` |
 
-`claude` だけは alias ではなく、`~/.local/bin/claude` に置くラッパー(`modules/core/claude.nix`)で `npx @anthropic-ai/claude-code` を起動する。`.zshrc` を読まない bash やスクリプトからも同じ版を使うため。
+ラッパーは `~/.secrets` を読んでから起動する(`.zshrc` を通らない起動でも npm のレジストリのトークンが入るように)。足すときは `ai-cli.nix` の `clis` に1行足す。
 
 確認例:
 

@@ -26,12 +26,8 @@ alias j!=jbang
 # python3・python は modules/dev/k8s.nix が PATH の先頭に Nix 版を置く(エイリアスではスクリプトや
 # git の hook から呼ばれる python3 に効かないため)。
 
-# --- AI CLI aliases (npx経由) ---
-alias codex='npx @openai/codex'
-alias gemini-cli='npx @google/gemini-cli'
-alias copilot='npx @github/copilot'
-alias jules='npx @google/jules'
-# claude は alias ではなく ~/.local/bin/claude のラッパー(modules/core/claude.nix)。bash やスクリプトからも同じ版を使うため。
+# AI CLI(claude, codex, gemini-cli, copilot, jules)は alias ではなく ~/.local/bin のラッパー
+# (modules/core/ai-cli.nix)。bash やスクリプトからも同じ版を使うため。
 
 # --- キーバインド (Plugin依存) ---
 # 注意: zaw が有効な環境でのみ Ctrl+h を zaw-history に割り当てる
