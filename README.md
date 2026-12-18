@@ -315,8 +315,9 @@ codex='npx @openai/codex'
 gemini-cli='npx @google/gemini-cli'
 copilot='npx @github/copilot'
 jules='npx @google/jules'
-claude='npx @anthropic-ai/claude-code'
 ```
+
+`claude` だけは alias ではなく、`~/.local/bin/claude` に置くラッパー(`modules/core/claude.nix`)で `npx @anthropic-ai/claude-code` を起動する。`.zshrc` を読まない bash やスクリプトからも同じ版を使うため。
 
 確認例:
 

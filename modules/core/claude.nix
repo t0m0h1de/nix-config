@@ -1,5 +1,19 @@
 { pkgs, lib, ... }:
 {
+  # claude コマンドは npx で最新の npm 版を起動するラッパーにする。zsh の alias だと .zshrc を読まない
+  # bash やスクリプトからは見えず、PATH 先頭の ~/.local/bin にネイティブインストーラが残した古い版が
+  # 動いてしまうため、その場所をこのラッパーで上書きする(force: 既存のシンボリックリンクを置き換える)。
+  # NODE_OPTIONS=--use-openssl-ca と SSL_CERT_FILE の組み合わせで証明書の検証に失敗するため、
+  # このプロセスだけ CA の上書きを外す(2.1.303 以降は同梱の CA ストアが修正済みなので外しても安全)。
+  home.file.".local/bin/claude" = {
+    force = true;
+    executable = true;
+    text = ''
+      #!/usr/bin/env bash
+      exec env -u NODE_OPTIONS -u SSL_CERT_FILE npx @anthropic-ai/claude-code "$@"
+    '';
+  };
+
   # Claude Code の共有設定(permissions/env/language)をリポジトリで管理し ~/.claude/settings.json へ反映する。
   #
   # 単純なシンボリックリンク(read-only)にすると、Claude が /model・/config(theme)・プラグイン有効化で
