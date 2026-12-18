@@ -5,11 +5,16 @@
   # 動いてしまうため、その場所をこのラッパーで上書きする(force: 既存のシンボリックリンクを置き換える)。
   # NODE_OPTIONS=--use-openssl-ca と SSL_CERT_FILE の組み合わせで証明書の検証に失敗するため、
   # このプロセスだけ CA の上書きを外す(2.1.303 以降は同梱の CA ストアが修正済みなので外しても安全)。
+  # ~/.secrets は .zshrc しか読まないので、ここでも読む。読まないと、Rex など .zshrc を通らない起動では
+  # .npmrc のレジストリのトークン(TAKUMI_GUARD_API_KEY)が空になり、npx が 401 で失敗する。
   home.file.".local/bin/claude" = {
     force = true;
     executable = true;
     text = ''
       #!/usr/bin/env bash
+      if [ -f "$HOME/.secrets" ]; then
+        . "$HOME/.secrets"
+      fi
       exec env -u NODE_OPTIONS -u SSL_CERT_FILE npx @anthropic-ai/claude-code "$@"
     '';
   };
