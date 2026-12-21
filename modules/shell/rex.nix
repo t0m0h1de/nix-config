@@ -51,7 +51,16 @@ in
   # (アプリがサーバーを動かすため。モジュールが評価で止める)。
   programs.rex.enable = true;
 
-  # キー割り当て(~/.config/rex/init.lua。サーバーが読むので、変えたら `rex config reload`)。
+  # init.lua はサーバーが読み込んだまま持っているので、ファイルを差し替えただけでは古いキー割り当て
+  # (と、そこに書いた古い rex-agents のストアパス)で動き続ける。switch のたびに読み直させる。
+  # サーバーは起動しない(--autostart=false)。動いていなければ、次に起動したときに新しいものを読む。
+  home.activation.rexConfigReload = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+    rex="$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
+    [ -x "$rex" ] || rex=${config.programs.rex.package}/bin/rex
+    run "$rex" --autostart=false config reload >/dev/null 2>&1 || true
+  '';
+
+  # キー割り当て(~/.config/rex/init.lua。switch のたびに上の activation が読み直させる)。
   # prefix は cmd+b。tmux(ctrl+b)を Rex の中で動かしても、Cmd はターミナルに届かないキーなので
   # 取り合わない。prefix の後に打つ文字は tmux(と以前使っていた herdr)に揃える。
   # Rex の既定(cmd+t / cmd+d / cmd+k など)はそのまま残る。
