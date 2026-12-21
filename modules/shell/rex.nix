@@ -21,6 +21,8 @@ let
     if [ -n "''${REX_BIN_DIR:-}" ]; then export PATH="$REX_BIN_DIR:$PATH"; fi
     # 一覧の材料を 1 回の `rex do` で集める Lua
     export REX_AGENTS_COLLECT=${../../dotfiles/rex/rex-agents-collect.lua}
+    # ほかに開いている一覧を閉じる Lua(一覧は 1 つだけにする)
+    export REX_AGENTS_CLOSE=${../../dotfiles/rex/rex-agents-close.lua}
     ${builtins.readFile ../../dotfiles/rex/rex-agents}
   '';
 
@@ -98,6 +100,17 @@ in
           { session_id = ctx.session_id, block_id = ctx.block_id })
         window_id = ok and d and d.block and d.block.window_id or nil
       end
+      -- 一覧は 1 つだけにする。このタブに一覧が開いていれば、閉じて終わる(もう一度押すと閉じるトグル)。
+      -- ほかのタブ・セッションに残っている一覧は、新しく開いた rex-agents が閉じる(rex-agents-close.lua)。
+      local okb, bl = pcall(rex.call, "session.list_blocks", { session_id = ctx.session_id })
+      local toggled = false
+      for _, b in ipairs(okb and bl and bl.blocks or {}) do
+        if b.label == "agents" and window_id and b.window_id == window_id then
+          pcall(rex.call, "block.close", { session_id = ctx.session_id, block_id = b.block_id })
+          toggled = true
+        end
+      end
+      if toggled then return true end
       rex.session.new_layer{
         session_id = ctx.session_id,
         window_id = window_id,

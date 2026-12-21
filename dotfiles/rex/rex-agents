@@ -128,6 +128,13 @@ if [ -n "$from" ] && [ -n "$from_session" ]; then
 fi
 seen_compact
 
+# 一覧は 1 つだけにする。ほかのタブ・セッションに開いたままの一覧を閉じる(自分は REX_BLOCK)。
+# 全セッションを見るので少し時間がかかる。一覧の表示を待たせないよう、後ろで行う。
+if [ -n "${REX_BLOCK:-}" ]; then
+  rex --autostart=false do "${REX_AGENTS_CLOSE:-$(dirname "${BASH_SOURCE[0]}")/rex-agents-close.lua}" \
+    keep="$REX_BLOCK" >/dev/null 2>&1 &
+fi
+
 # fzf を exec で前面のプロセスにする。Rex の pane-nav は前面のプロセス名が fzf のときだけ
 # ctrl+h/j/k/l をそのまま渡す(bash のままだと Rex のペイン移動に取られる)。
 # 選んだあとの切替は become で --jump に置き換えて行う(fzf の終了を待たずに済む)。
