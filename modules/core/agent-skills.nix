@@ -6,12 +6,13 @@
   # ~/.config/agent-skills/<name>/ に置くか、非公開のリポジトリにある本体へのリンクを置く。
   # activation で、各ツールのスキルの置き場所に <name> へのリンクを張る:
   #   ~/.claude/skills/<name>   ~/.codex/skills/<name>   ~/.gemini/config/skills/<name>(agy)
+  # Claude Code は claude-config-dirs.nix にある設定ディレクトリすべて(~/.claude-team/skills など)に張る。
   #
   # 既に同じ名前の実ディレクトリ(ツールで直接作ったスキル)がある場合は触らない。
   # ~/.config/agent-skills から消したスキルは、張ったリンクだけを外す(リンク先がここを指すものに限る)。
   home.activation.agentSkills = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     src="''${XDG_CONFIG_HOME:-$HOME/.config}/agent-skills"
-    for dest in "$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.gemini/config/skills"; do
+    for dest in ${lib.concatMapStringsSep " " (d: "\"$HOME/${d}/skills\"") (lib.attrValues (import ./claude-config-dirs.nix))} "$HOME/.codex/skills" "$HOME/.gemini/config/skills"; do
       if [ -d "$src" ]; then
         run mkdir -p "$dest"
         for skill in "$src"/*/; do

@@ -10,14 +10,15 @@ let
   # ネイティブバイナリ)は NODE_OPTIONS=--use-openssl-ca と SSL_CERT_FILE の組み合わせで証明書の検証に
   # 失敗するため(2.1.303 以降は同梱の CA ストアが修正済み)。
   claudeUnset = [ "NODE_OPTIONS" "SSL_CERT_FILE" ];
+  claudeConfigDirs = import ./claude-config-dirs.nix;
   clis = {
     claude = { package = "@anthropic-ai/claude-code"; unset = claudeUnset; };
-    # Team プランのアカウント用。設定・ログイン情報を ~/.claude-team に分ける。~/.secrets の
+    # Team プランのアカウント用。設定・ログイン情報を ~/.claude-team に分ける(claude-config-dirs.nix)。~/.secrets の
     # CLAUDE_CODE_OAUTH_TOKEN は個人のアカウントのトークンで、ログイン情報より優先されるので外す。
     claude-team = {
       package = "@anthropic-ai/claude-code";
       unset = claudeUnset ++ [ "CLAUDE_CODE_OAUTH_TOKEN" ];
-      env.CLAUDE_CONFIG_DIR = "$HOME/.claude-team";
+      env.CLAUDE_CONFIG_DIR = "$HOME/${claudeConfigDirs.claude-team}";
     };
     codex = { package = "@openai/codex"; };
     gemini-cli = { package = "@google/gemini-cli"; };

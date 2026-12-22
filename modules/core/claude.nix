@@ -12,25 +12,30 @@
   # 共有ベースが所有するキー(env/language/permissions/hooks)は、target 側を del してから
   # base をマージする。単純な '.[0] * .[1]' の再帰マージだと base から削除したエントリ
   # (例: 廃止した tmux-state hook のイベント)が target 側に残り続けるため、それを防ぐ。
+  #
+  # 反映先は claude-config-dirs.nix にある設定ディレクトリすべて(~/.claude と、claude-team の ~/.claude-team)。
   home.activation.claudeSharedSettings = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     base="${../../dotfiles/claude/settings.json}"
-    target="$HOME/.claude/settings.json"
-    run mkdir -p "$HOME/.claude"
-    if [ -f "$target" ]; then
-      ${pkgs.jq}/bin/jq -s '(.[0] | del(.env, .language, .permissions, .hooks)) * .[1]' "$target" "$base" > "$target.tmp"
-      run mv -f "$target.tmp" "$target"
-    else
-      run cp "$base" "$target"
-    fi
+    for dir in ${lib.concatMapStringsSep " " (d: "\"$HOME/${d}\"") (lib.attrValues (import ./claude-config-dirs.nix))}; do
+      target="$dir/settings.json"
+      run mkdir -p "$dir"
+      if [ -f "$target" ]; then
+        ${pkgs.jq}/bin/jq -s '(.[0] | del(.env, .language, .permissions, .hooks)) * .[1]' "$target" "$base" > "$target.tmp"
+        run mv -f "$target.tmp" "$target"
+      else
+        run cp "$base" "$target"
+        run chmod u+w "$target"
+      fi
 
-    # マシンローカルの追加作業ディレクトリ(repo外・git追跡しない)を permissions.additionalDirectories に注入する。
-    # 絶対パスは環境依存(ユーザー/マシン/会社)なので base(コミット対象)には置かず、各マシンがこの外部
-    # ファイル(JSON配列)で定義する。.secrets と同じ発想。ファイルが無ければ何もしない。
-    #   例: printf '%s' '["/Users/you/src/github.com/foo-inc"]' > ~/.claude/additional-directories.json
-    localdirs="$HOME/.claude/additional-directories.json"
-    if [ -f "$localdirs" ]; then
-      ${pkgs.jq}/bin/jq --slurpfile d "$localdirs" '.permissions.additionalDirectories = $d[0]' "$target" > "$target.tmp"
-      run mv -f "$target.tmp" "$target"
-    fi
+      # マシンローカルの追加作業ディレクトリ(repo外・git追跡しない)を permissions.additionalDirectories に注入する。
+      # 絶対パスは環境依存(ユーザー/マシン/会社)なので base(コミット対象)には置かず、各マシンがこの外部
+      # ファイル(JSON配列)で定義する。.secrets と同じ発想。ファイルが無ければ何もしない。設定ディレクトリごとに置く。
+      #   例: printf '%s' '["/Users/you/src/github.com/foo-inc"]' > ~/.claude/additional-directories.json
+      localdirs="$dir/additional-directories.json"
+      if [ -f "$localdirs" ]; then
+        ${pkgs.jq}/bin/jq --slurpfile d "$localdirs" '.permissions.additionalDirectories = $d[0]' "$target" > "$target.tmp"
+        run mv -f "$target.tmp" "$target"
+      fi
+    done
   '';
 }
