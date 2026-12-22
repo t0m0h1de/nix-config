@@ -5,11 +5,20 @@ let
   # スクリプトから呼ぶ)からも同じ版を使うため。alias だとそこでは見えず、claude ではネイティブ
   # インストーラが ~/.local/bin に残した古い版が代わりに動いていた。
   #
-  # 名前 → npm のパッケージ。unsetCa は、このプロセスだけ CA の上書きを外すもの:
-  # Claude Code(npm 版も中身は Bun 製のネイティブバイナリ)は NODE_OPTIONS=--use-openssl-ca と
-  # SSL_CERT_FILE の組み合わせで証明書の検証に失敗するため(2.1.303 以降は同梱の CA ストアが修正済み)。
+  # 名前 → npm のパッケージ。unset は外す環境変数、env は足す環境変数(どちらも ~/.secrets を読んだ後)。
+  # claude の unset は、このプロセスだけ CA の上書きを外すもの: Claude Code(npm 版も中身は Bun 製の
+  # ネイティブバイナリ)は NODE_OPTIONS=--use-openssl-ca と SSL_CERT_FILE の組み合わせで証明書の検証に
+  # 失敗するため(2.1.303 以降は同梱の CA ストアが修正済み)。
+  claudeUnset = [ "NODE_OPTIONS" "SSL_CERT_FILE" ];
   clis = {
-    claude = { package = "@anthropic-ai/claude-code"; unsetCa = true; };
+    claude = { package = "@anthropic-ai/claude-code"; unset = claudeUnset; };
+    # Team プランのアカウント用。設定・ログイン情報を ~/.claude-team に分ける。~/.secrets の
+    # CLAUDE_CODE_OAUTH_TOKEN は個人のアカウントのトークンで、ログイン情報より優先されるので外す。
+    claude-team = {
+      package = "@anthropic-ai/claude-code";
+      unset = claudeUnset ++ [ "CLAUDE_CODE_OAUTH_TOKEN" ];
+      env.CLAUDE_CONFIG_DIR = "$HOME/.claude-team";
+    };
     codex = { package = "@openai/codex"; };
     gemini-cli = { package = "@google/gemini-cli"; };
     copilot = { package = "@github/copilot"; };
@@ -28,7 +37,7 @@ let
       if [ -f "$HOME/.secrets" ]; then
         . "$HOME/.secrets"
       fi
-      exec ${lib.optionalString (c.unsetCa or false) "env -u NODE_OPTIONS -u SSL_CERT_FILE "}npx ${c.package} "$@"
+      ${lib.concatStrings (lib.mapAttrsToList (k: v: "export ${k}=\"${v}\"\n") (c.env or { }))}exec ${lib.optionalString ((c.unset or [ ]) != [ ]) "env ${lib.concatMapStringsSep " " (v: "-u ${v}") c.unset} "}npx ${c.package} "$@"
     '';
   };
 in

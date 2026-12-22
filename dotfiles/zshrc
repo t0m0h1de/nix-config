@@ -26,7 +26,7 @@ alias j!=jbang
 # python3・python は modules/dev/k8s.nix が PATH の先頭に Nix 版を置く(エイリアスではスクリプトや
 # git の hook から呼ばれる python3 に効かないため)。
 
-# AI CLI(claude, codex, gemini-cli, copilot, jules)は alias ではなく ~/.local/bin のラッパー
+# AI CLI(claude, claude-team, codex, gemini-cli, copilot, jules)は alias ではなく ~/.local/bin のラッパー
 # (modules/core/ai-cli.nix)。bash やスクリプトからも同じ版を使うため。
 
 # --- キーバインド (Plugin依存) ---

@@ -333,6 +333,7 @@ nix flake show
 | コマンド | npm のパッケージ |
 |---|---|
 | `claude` | `@anthropic-ai/claude-code` |
+| `claude-team` | `@anthropic-ai/claude-code`(Team プランのアカウント。設定とログインは `~/.claude-team`) |
 | `codex` | `@openai/codex` |
 | `gemini-cli` | `@google/gemini-cli` |
 | `copilot` | `@github/copilot` |
