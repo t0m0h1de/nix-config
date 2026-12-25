@@ -1,6 +1,7 @@
 { ... }:
 {
   imports = [
+    ./apple-container.nix
     ./dev-refresh.nix
     ./docker.nix
     ./gcloud.nix
