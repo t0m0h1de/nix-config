@@ -12,6 +12,13 @@ let
     exec "$rex" --autostart=false do ${../../dotfiles/rex/rex-seen.lua} --all path="$seen"
   '';
 
+  # rex-mute: 名前が決まった語で始まるタブをミュートする常駐の見張り(dotfiles/rex/rex-mute.lua)。
+  rexMute = pkgs.writeShellScript "rex-mute" ''
+    rex="$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
+    [ -x "$rex" ] || rex=${config.programs.rex.package}/bin/rex
+    exec "$rex" --autostart=false do ${../../dotfiles/rex/rex-mute.lua} --all prefixes=下働き
+  '';
+
   # herdr の Agents ピッカー(prefix+a)の代わり。Rex にはサイドバーが無いので、全セッションの
   # 「状態を報告しているエージェント」を fzf で一覧して飛ぶ。本体は dotfiles/rex/rex-agents。
   # rex はアプリ同梱のものを PATH から使う(REX_BIN_DIR。下の zsh 初期化を参照)。
@@ -174,6 +181,21 @@ in
       ThrottleInterval = 30;
       StandardOutPath = "${config.home.homeDirectory}/Library/Logs/rex-seen.log";
       StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/rex-seen.log";
+    };
+  };
+
+  # rex-mute: 名前が「下働き」で始まるタブ(秘書の下働き)を Rex.app でミュートし、通知を出さない
+  # 見張り(dotfiles/rex/rex-mute.lua)。下働きは作り直されるたびに新しいタブになるので常駐させる。
+  # 語を足すときは prefixes にカンマ区切りで足す。常駐のさせ方は rex-seen と同じ。
+  launchd.agents.rex-mute = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
+    enable = true;
+    config = {
+      ProgramArguments = [ "${rexMute}" ];
+      RunAtLoad = true;
+      KeepAlive = true;
+      ThrottleInterval = 30;
+      StandardOutPath = "${config.home.homeDirectory}/Library/Logs/rex-mute.log";
+      StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/rex-mute.log";
     };
   };
 

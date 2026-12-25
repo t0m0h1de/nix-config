@@ -191,6 +191,8 @@ Rex の `prefix+a`（`cmd+b` → `a`）で、全セッションの Claude Code �
 
 🔵 done は未読の意味で、終わったあとにそのタブを開くと 🟢 になる（herdr と同じ）。タブを開いたことは、常駐の見張り `rex-seen`（launchd、`dotfiles/rex/rex-seen.lua`）がタブの切り替えのたびに `~/.cache/rex-agents/seen` に記録する。ログは `~/Library/Logs/rex-seen.log`。アプリでセッションだけを切り替え、前から開いていたタブを見た場合は記録されない（Rex がそのイベントを出さないため）。そのタブで一覧を開けば既読になる。
 
+名前が「下働き」で始まるタブ（秘書の下働き。先頭の絵文字は無視する）は、常駐の見張り `rex-mute`（launchd、`dotfiles/rex/rex-mute.lua`）が Rex.app でミュートするので、終わっても通知・音・バッジが出ない。タブができたときと名前が変わったときに毎回かける。語を足すときは `modules/shell/rex.nix` の `prefixes` にカンマ区切りで足す。ミュートを外すのはアプリのタブのメニュー（Mute Tab）から。ログは `~/Library/Logs/rex-mute.log`。
+
 ### タブの片付け（rex-gc）
 
 ゴミになったタブ（ブロック）とセッションを閉じる。本体は `dotfiles/rex/rex-gc`。
