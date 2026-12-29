@@ -24,6 +24,7 @@ let
     gemini-cli = { package = "@google/gemini-cli"; };
     copilot = { package = "@github/copilot"; };
     jules = { package = "@google/jules"; };
+    opencode = { package = "@opencode/cli"; };
   };
 
   # ~/.secrets は .zshrc しか読まないので、ラッパーでも読む。読まないと、.zshrc を通らない起動では
