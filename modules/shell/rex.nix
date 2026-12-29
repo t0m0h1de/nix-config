@@ -85,14 +85,16 @@ in
     -- タブ(herdr の tab、tmux の window)
     p("c", "client.tab.new")
     p(",", "client.tab.rename")
-    p("shift+7", "client.tab.close")        -- &
+    p("shift+7", "client.tab.close")        -- & (US)
+    p("shift+6", "client.tab.close")        -- & (JIS)
     for _, k in ipairs({ "n", "j", "l" }) do p(k, "client.tab.next") end
     for _, k in ipairs({ "p", "k", "h" }) do p(k, "client.tab.previous") end
     for i = 1, 9 do p(tostring(i), "client.tab.goto", { index = i }) end
 
     -- ペイン
     p("shift+5", "pane.split.right")        -- %
-    p("shift+'", "pane.split.down")         -- "
+    p("shift+'", "pane.split.down")         -- " (US)
+    p("shift+2", "pane.split.down")         -- " (JIS)
     p("x", "pane.close")
     p("z", "pane.zoom")
     p("left", "pane.focus.left")
