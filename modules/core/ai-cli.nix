@@ -24,7 +24,8 @@ let
     gemini-cli = { package = "@google/gemini-cli"; };
     copilot = { package = "@github/copilot"; };
     jules = { package = "@google/jules"; };
-    opencode = { package = "@opencode/cli"; };
+    # npm 12 では、実行ファイルを配置する postinstall に明示的な許可が必要。
+    opencode = { package = "@opencode/cli"; allowScripts = true; };
   };
 
   # ~/.secrets は .zshrc しか読まないので、ラッパーでも読む。読まないと、.zshrc を通らない起動では
@@ -39,7 +40,7 @@ let
       if [ -f "$HOME/.secrets" ]; then
         . "$HOME/.secrets"
       fi
-      ${lib.concatStrings (lib.mapAttrsToList (k: v: "export ${k}=\"${v}\"\n") (c.env or { }))}exec ${lib.optionalString ((c.unset or [ ]) != [ ]) "env ${lib.concatMapStringsSep " " (v: "-u ${v}") c.unset} "}npx ${c.package} "$@"
+      ${lib.concatStrings (lib.mapAttrsToList (k: v: "export ${k}=\"${v}\"\n") (c.env or { }))}exec ${lib.optionalString ((c.unset or [ ]) != [ ]) "env ${lib.concatMapStringsSep " " (v: "-u ${v}") c.unset} "}npx ${lib.optionalString (c.allowScripts or false) "--allow-scripts=${c.package} "}${c.package} "$@"
     '';
   };
 in
