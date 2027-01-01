@@ -15,6 +15,7 @@
     awscli2
     google-cloud-sql-proxy
     cloudflared
+    cf
     fzf
     ripgrep
     fd
